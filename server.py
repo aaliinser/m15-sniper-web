@@ -70,7 +70,7 @@ def get_http_session():
 PAIRS_14 = [
     "AUD/JPY", "CAD/JPY", "AUD/CAD", "GBP/AUD", "GBP/NZD",
     "USD/CAD", "EUR/JPY", "CHF/JPY", "EUR/GBP", "GBP/JPY",
-    "EUR/AUD", "EUR/NZD", "EUR/USD", "GBP/CAD"
+    "EUR/AUD", "EUR/NZD", "EUR/USD", "GBP/CAD" "USD/JPY",
 ]
 
 TIMEFRAME_MAP = {
