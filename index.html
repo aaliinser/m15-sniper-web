@@ -520,23 +520,24 @@
     .chart-container {
       position: relative;
       width: 100%;
-      height: 520px;
-      background: #050811;
+      height: 540px;
+      background: #0b0f19;
       border: 1px solid var(--border);
       border-radius: 12px;
       overflow: hidden;
+      direction: ltr;
+    }
+
+    #lwContainer {
+      width: 100%;
+      height: 100%;
+      display: block;
     }
 
     #tvContainer {
       width: 100%;
       height: 100%;
       display: none;
-    }
-
-    #candleCanvas {
-      width: 100%;
-      height: 100%;
-      display: block;
     }
 
     .chart-footer-bar {
@@ -898,14 +899,14 @@
           <button type="button" class="ind-btn active" data-ind="sr">🧱 الدعم/المقاومة</button>
           <button type="button" class="ind-btn active" data-ind="bb">Bollinger</button>
           <button type="button" class="ind-btn active" data-ind="ema">EMA 200</button>
-          <button type="button" class="ind-btn active" data-ind="fib">فيبوناتشي</button>
-          <button type="button" class="ind-btn" data-ind="tv" id="tvToggleBtn">📺 TradingView</button>
+          <button type="button" class="ind-btn" data-ind="fib">فيبوناتشي</button>
+          <button type="button" class="ind-btn" data-ind="tv" id="tvToggleBtn">📺 TradingView الكامل</button>
         </div>
       </div>
 
       <div class="chart-container">
+        <div id="lwContainer"></div>
         <div id="tvContainer"></div>
-        <canvas id="candleCanvas"></canvas>
       </div>
 
       <div class="chart-footer-bar">
@@ -935,6 +936,7 @@
     </div>
   </div>
 
+  <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://s3.tradingview.com/tv.js"></script>
   <script>
     (function () {
@@ -954,8 +956,15 @@
       let lastAutoScanStamp = "";
       let isManualScanning = false;
 
-      // الشارت الداخلي مفعل افتراضياً لظهور خطوط الدعم والمقاومة السميكة مباشرة
-      const toggles = { ema: true, bb: true, fib: true, sr: true, tv: false };
+      // شارت TradingView Lightweight الاحترافي هو الافتراضي (مع خطوط الدعم والمقاومة السميكة)
+      const toggles = { ema: true, bb: true, fib: false, sr: true, tv: false };
+
+      let lwChart = null;
+      let lwCandleSeries = null;
+      let lwBbUpSeries = null;
+      let lwBbLowSeries = null;
+      let lwEmaSeries = null;
+      let lwPriceLines = [];
 
       const pairSelect = document.getElementById("pairSelect");
       PAIRS_19.forEach(p => {
@@ -967,6 +976,175 @@
 
       const strategySelect = document.getElementById("strategySelect");
       strategySelect.value = "0";
+
+      function initLightweightChart() {
+        const container = document.getElementById("lwContainer");
+        if (typeof LightweightCharts === "undefined") return;
+        if (lwChart) {
+          lwChart.remove();
+          lwChart = null;
+        }
+        const dec = currentSymbol.includes("JPY") ? 3 : 5;
+        const minMove = currentSymbol.includes("JPY") ? 0.001 : 0.00001;
+
+        lwChart = LightweightCharts.createChart(container, {
+          width: container.clientWidth,
+          height: container.clientHeight,
+          layout: {
+            background: { type: "solid", color: "#0b0f19" },
+            textColor: "#cbd5e1",
+            fontFamily: "Segoe UI, Tahoma, sans-serif"
+          },
+          grid: {
+            vertLines: { color: "rgba(30, 41, 59, 0.55)" },
+            horzLines: { color: "rgba(30, 41, 59, 0.55)" }
+          },
+          crosshair: {
+            mode: LightweightCharts.CrosshairMode.Normal
+          },
+          rightPriceScale: {
+            borderColor: "#1e293b",
+            scaleMargins: { top: 0.12, bottom: 0.12 }
+          },
+          timeScale: {
+            borderColor: "#1e293b",
+            timeVisible: true,
+            secondsVisible: false
+          }
+        });
+
+        lwCandleSeries = lwChart.addCandlestickSeries({
+          upColor: "#10b981",
+          downColor: "#ef4444",
+          borderUpColor: "#10b981",
+          borderDownColor: "#ef4444",
+          wickUpColor: "#10b981",
+          wickDownColor: "#ef4444",
+          priceFormat: { type: "price", precision: dec, minMove: minMove }
+        });
+
+        lwBbUpSeries = lwChart.addLineSeries({
+          color: "rgba(139, 92, 246, 0.9)",
+          lineWidth: 2,
+          priceLineVisible: false,
+          lastValueVisible: false
+        });
+
+        lwBbLowSeries = lwChart.addLineSeries({
+          color: "rgba(139, 92, 246, 0.9)",
+          lineWidth: 2,
+          priceLineVisible: false,
+          lastValueVisible: false
+        });
+
+        lwEmaSeries = lwChart.addLineSeries({
+          color: "#f59e0b",
+          lineWidth: 2,
+          priceLineVisible: false,
+          lastValueVisible: true
+        });
+
+        lwPriceLines = [];
+      }
+
+      function clearLwPriceLines() {
+        if (!lwCandleSeries) return;
+        lwPriceLines.forEach(pl => {
+          try { lwCandleSeries.removePriceLine(pl); } catch (_) {}
+        });
+        lwPriceLines = [];
+      }
+
+      function renderLightweightChart() {
+        if (toggles.tv || !lastChartData || !Array.isArray(lastChartData.candles) || !lastChartData.candles.length) return;
+        if (typeof LightweightCharts === "undefined") return;
+
+        initLightweightChart();
+
+        const tfSecMap = { "1M": 60, "5M": 300, "15M": 900, "1H": 3600 };
+        const stepSec = tfSecMap[currentTimeframe] || 300;
+        const candles = lastChartData.candles;
+        const nowSec = Math.floor(Date.now() / 1000);
+        // محاذاة آخر شمعة مغلقة مع توقيت غزة (+2 ساعة للعرض على محور الوقت)
+        const lastClosedUtc = Math.floor(nowSec / stepSec) * stepSec - stepSec;
+        const tzOffsetSec = 2 * 3600;
+        const startTs = lastClosedUtc - (candles.length - 1) * stepSec + tzOffsetSec;
+
+        const candlePoints = [];
+        const bbUpPoints = [];
+        const bbLowPoints = [];
+        const emaPoints = [];
+
+        candles.forEach((c, idx) => {
+          const ts = startTs + idx * stepSec;
+          candlePoints.push({
+            time: ts,
+            open: Number(c.open),
+            high: Number(c.high),
+            low: Number(c.low),
+            close: Number(c.close)
+          });
+          if (c.bb_upper != null) bbUpPoints.push({ time: ts, value: Number(c.bb_upper) });
+          if (c.bb_lower != null) bbLowPoints.push({ time: ts, value: Number(c.bb_lower) });
+          if (c.ema200 != null) emaPoints.push({ time: ts, value: Number(c.ema200) });
+        });
+
+        lwCandleSeries.setData(candlePoints);
+        lwBbUpSeries.setData(toggles.bb ? bbUpPoints : []);
+        lwBbLowSeries.setData(toggles.bb ? bbLowPoints : []);
+        lwEmaSeries.setData(toggles.ema ? emaPoints : []);
+
+        clearLwPriceLines();
+        const analysis = lastChartData.analysis || {};
+
+        // خطوط المقاومة باللون الأحمر العريض
+        if (toggles.sr) {
+          (analysis.resistances || []).forEach((r, idx) => {
+            if (typeof r.price !== "number") return;
+            const pl = lwCandleSeries.createPriceLine({
+              price: r.price,
+              color: "#ef4444",
+              lineWidth: 3,
+              lineStyle: LightweightCharts.LineStyle.Solid,
+              axisLabelVisible: true,
+              title: `مقاومة ${idx + 1}`
+            });
+            lwPriceLines.push(pl);
+          });
+
+          // خطوط الدعم باللون الأخضر العريض
+          (analysis.supports || []).forEach((s, idx) => {
+            if (typeof s.price !== "number") return;
+            const pl = lwCandleSeries.createPriceLine({
+              price: s.price,
+              color: "#10b981",
+              lineWidth: 3,
+              lineStyle: LightweightCharts.LineStyle.Solid,
+              axisLabelVisible: true,
+              title: `دعم ${idx + 1}`
+            });
+            lwPriceLines.push(pl);
+          });
+        }
+
+        // خطوط فيبوناتشي (اختيارية)
+        if (toggles.fib && analysis.fib) {
+          Object.entries(analysis.fib).forEach(([k, val]) => {
+            if (typeof val !== "number") return;
+            const pl = lwCandleSeries.createPriceLine({
+              price: val,
+              color: "rgba(236, 72, 153, 0.55)",
+              lineWidth: 1,
+              lineStyle: LightweightCharts.LineStyle.Dashed,
+              axisLabelVisible: false,
+              title: `Fib ${k}`
+            });
+            lwPriceLines.push(pl);
+          });
+        }
+
+        lwChart.timeScale().fitContent();
+      }
 
       function getStudiesForStrategy(stratId, tf) {
         let sid = stratId;
@@ -993,8 +1171,8 @@
           toggles.tv = false;
           document.getElementById("tvToggleBtn").classList.remove("active");
           document.getElementById("tvContainer").style.display = "none";
-          document.getElementById("candleCanvas").style.display = "block";
-          drawChart();
+          document.getElementById("lwContainer").style.display = "block";
+          renderLightweightChart();
           return;
         }
         const tvSym = "FX:" + currentSymbol.replace("/", "");
@@ -1104,13 +1282,20 @@
           btn.classList.toggle("active", toggles[ind]);
           if (ind === "tv") {
             document.getElementById("tvContainer").style.display = toggles.tv ? "block" : "none";
-            document.getElementById("candleCanvas").style.display = toggles.tv ? "none" : "block";
+            document.getElementById("lwContainer").style.display = toggles.tv ? "none" : "block";
             if (toggles.tv) loadTradingView();
-            else drawChart();
+            else renderLightweightChart();
           } else if (!toggles.tv) {
-            drawChart();
+            renderLightweightChart();
           }
         });
+      });
+
+      window.addEventListener("resize", () => {
+        if (!toggles.tv && lwChart) {
+          const c = document.getElementById("lwContainer");
+          lwChart.applyOptions({ width: c.clientWidth, height: c.clientHeight });
+        }
       });
 
       function getGazaParts(dateObj) {
@@ -1294,191 +1479,12 @@
           signalReason.textContent = a.reason;
 
           renderMarketTabAndFooter(a);
-          if (!toggles.tv) drawChart();
+          if (!toggles.tv) renderLightweightChart();
         } catch (_) {
           signalBox.textContent = "⚠️ خطأ اتصال";
           signalReason.textContent = "تعذر الاتصال بالسيرفر، تأكد من الإنترنت وأعد المحاولة.";
         }
       }
-
-      function drawChart() {
-        if (!lastChartData || !lastChartData.candles || toggles.tv) return;
-        const canvas = document.getElementById("candleCanvas");
-        const rect = canvas.parentElement.getBoundingClientRect();
-        canvas.width = rect.width;
-        canvas.height = rect.height;
-        const ctx = canvas.getContext("2d");
-        const w = canvas.width;
-        const h = canvas.height;
-
-        ctx.fillStyle = "#050811";
-        ctx.fillRect(0, 0, w, h);
-
-        const candles = lastChartData.candles;
-        const analysis = lastChartData.analysis;
-        if (!candles.length) return;
-
-        const dec = currentSymbol.includes("JPY") ? 3 : 5;
-        const padL = 16, padR = 76, padT = 26, padB = 28;
-        const plotW = w - padL - padR;
-        const plotH = h - padT - padB;
-
-        let minP = Infinity, maxP = -Infinity;
-        candles.forEach(c => {
-          minP = Math.min(minP, c.low, (toggles.bb && c.bb_lower) ? c.bb_lower : c.low, (toggles.ema && c.ema200) ? c.ema200 : c.low);
-          maxP = Math.max(maxP, c.high, (toggles.bb && c.bb_upper) ? c.bb_upper : c.high, (toggles.ema && c.ema200) ? c.ema200 : c.high);
-        });
-
-        // تضمين خطوط الدعم والمقاومة ضمن نطاق الرسم لضمان ظهورها دائماً
-        if (toggles.sr) {
-          (analysis.resistances || []).forEach(r => {
-            if (typeof r.price === "number") {
-              minP = Math.min(minP, r.price);
-              maxP = Math.max(maxP, r.price);
-            }
-          });
-          (analysis.supports || []).forEach(s => {
-            if (typeof s.price === "number") {
-              minP = Math.min(minP, s.price);
-              maxP = Math.max(maxP, s.price);
-            }
-          });
-        }
-
-        const margin = Math.max((maxP - minP) * 0.06, 1e-6);
-        minP -= margin;
-        maxP += margin;
-        const range = Math.max(maxP - minP, 1e-6);
-        const yOf = (p) => padT + ((maxP - p) / range) * plotH;
-
-        // شبكة الأسعار الخلفية
-        ctx.strokeStyle = "#111827";
-        ctx.lineWidth = 1;
-        for (let i = 0; i <= 5; i++) {
-          const y = padT + (plotH / 5) * i;
-          ctx.beginPath();
-          ctx.moveTo(padL, y);
-          ctx.lineTo(w - padR, y);
-          ctx.stroke();
-          const priceLbl = (maxP - (range / 5) * i).toFixed(dec);
-          ctx.fillStyle = "#64748b";
-          ctx.font = "11px monospace";
-          ctx.fillText(priceLbl, w - padR + 6, y + 4);
-        }
-
-        // خطوط فيبوناتشي
-        if (toggles.fib && analysis.fib) {
-          ctx.setLineDash([4, 4]);
-          ctx.strokeStyle = "rgba(236, 72, 153, 0.38)";
-          ctx.lineWidth = 1;
-          Object.entries(analysis.fib).forEach(([k, val]) => {
-            const y = yOf(val);
-            if (y >= padT && y <= h - padB) {
-              ctx.beginPath();
-              ctx.moveTo(padL, y);
-              ctx.lineTo(w - padR, y);
-              ctx.stroke();
-              ctx.fillStyle = "#f9a8d4";
-              ctx.font = "10px monospace";
-              ctx.fillText(`Fib ${k}`, padL + 4, y - 3);
-            }
-          });
-          ctx.setLineDash([]);
-        }
-
-        const stepX = plotW / candles.length;
-        const bodyW = Math.max(2.5, stepX * 0.62);
-
-        function drawLine(key, color, width) {
-          ctx.strokeStyle = color;
-          ctx.lineWidth = width;
-          ctx.beginPath();
-          let started = false;
-          candles.forEach((c, i) => {
-            if (c[key] == null) return;
-            const x = padL + i * stepX + stepX / 2;
-            const y = yOf(c[key]);
-            if (!started) { ctx.moveTo(x, y); started = true; } else { ctx.lineTo(x, y); }
-          });
-          ctx.stroke();
-        }
-
-        if (toggles.bb) {
-          drawLine("bb_upper", "rgba(139, 92, 246, 0.85)", 1.5);
-          drawLine("bb_lower", "rgba(139, 92, 246, 0.85)", 1.5);
-        }
-        if (toggles.ema) {
-          drawLine("ema200", "#f59e0b", 2);
-        }
-
-        // الشموع اليابانية
-        candles.forEach((c, i) => {
-          const x = padL + i * stepX + stepX / 2;
-          const isUp = c.close >= c.open;
-          const color = isUp ? "#10b981" : "#ef4444";
-          ctx.strokeStyle = color;
-          ctx.fillStyle = color;
-          ctx.lineWidth = 1;
-
-          ctx.beginPath();
-          ctx.moveTo(x, yOf(c.high));
-          ctx.lineTo(x, yOf(c.low));
-          ctx.stroke();
-
-          const yOpen = yOf(c.open);
-          const yClose = yOf(c.close);
-          const top = Math.min(yOpen, yClose);
-          const height = Math.max(1.5, Math.abs(yClose - yOpen));
-          ctx.fillRect(x - bodyW / 2, top, bodyW, height);
-        });
-
-        // رسم خطوط الدعم والمقاومة السميكة فوق الشموع بوضوح عالٍ
-        if (toggles.sr) {
-          (analysis.resistances || []).forEach((r, idx) => {
-            const y = yOf(r.price);
-            if (y < padT - 5 || y > h - padB + 5) return;
-            ctx.strokeStyle = "#ef4444";
-            ctx.lineWidth = 3.5;
-            ctx.beginPath();
-            ctx.moveTo(padL, y);
-            ctx.lineTo(w - padR, y);
-            ctx.stroke();
-
-            // بطاقة السعر الحمراء للمقاومة
-            const lbl = `مقاومة ${idx + 1}: ${Number(r.price).toFixed(dec)}`;
-            ctx.font = "bold 11px monospace";
-            const tw = ctx.measureText(lbl).width + 12;
-            ctx.fillStyle = "#dc2626";
-            ctx.fillRect(padL + 6, y - 19, tw, 17);
-            ctx.fillStyle = "#ffffff";
-            ctx.fillText(lbl, padL + 12, y - 7);
-          });
-
-          (analysis.supports || []).forEach((s, idx) => {
-            const y = yOf(s.price);
-            if (y < padT - 5 || y > h - padB + 5) return;
-            ctx.strokeStyle = "#10b981";
-            ctx.lineWidth = 3.5;
-            ctx.beginPath();
-            ctx.moveTo(padL, y);
-            ctx.lineTo(w - padR, y);
-            ctx.stroke();
-
-            // بطاقة السعر الخضراء للدعم
-            const lbl = `دعم ${idx + 1}: ${Number(s.price).toFixed(dec)}`;
-            ctx.font = "bold 11px monospace";
-            const tw = ctx.measureText(lbl).width + 12;
-            ctx.fillStyle = "#059669";
-            ctx.fillRect(padL + 6, y + 3, tw, 17);
-            ctx.fillStyle = "#ffffff";
-            ctx.fillText(lbl, padL + 12, y + 15);
-          });
-        }
-      }
-
-      window.addEventListener("resize", () => {
-        if (!toggles.tv) drawChart();
-      });
 
       async function runManualScan() {
         if (isManualScanning) return;
