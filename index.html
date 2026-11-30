@@ -510,7 +510,11 @@
     .ind-btn.active[data-ind="bb"] { border-color: var(--purple); color: #c4b5fd; }
     .ind-btn.active[data-ind="fib"] { border-color: var(--pink); color: #f9a8d4; }
     .ind-btn.active[data-ind="sr"] { border-color: var(--blue); color: #93c5fd; }
-    .ind-btn.active[data-ind="vela"] { background: #1e3a8a; border-color: #60a5fa; color: #fff; }
+    .ind-btn.vela-link-btn {
+      background: rgba(59, 130, 246, 0.16);
+      border-color: #60a5fa;
+      color: #93c5fd;
+    }
 
     .chart-container {
       position: relative;
@@ -526,27 +530,6 @@
       width: 100%;
       height: 100%;
       display: block;
-    }
-
-    #velaFrame {
-      width: 100%;
-      height: 100%;
-      border: none;
-      display: none;
-      background: #050811;
-    }
-
-    #velaFallback {
-      display: none;
-      width: 100%;
-      height: 100%;
-      padding: 28px;
-      text-align: center;
-      background: #050811;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 14px;
     }
 
     .strategy-banner {
@@ -864,23 +847,12 @@
           <button class="ind-btn active" data-ind="bb">Bollinger</button>
           <button class="ind-btn active" data-ind="fib">فيبوناتشي</button>
           <button class="ind-btn active" data-ind="sr">الدعم/المقاومة</button>
-          <button class="ind-btn" data-ind="vela" id="velaToggleBtn">⚡ شارت Vela (LuxAlgo)</button>
+          <button type="button" class="ind-btn vela-link-btn" id="openVelaTabBtn">⚡ فتح Vela (LuxAlgo)</button>
         </div>
       </div>
 
       <div class="chart-container">
         <canvas id="candleCanvas"></canvas>
-        <iframe id="velaFrame" src="https://vela.luxalgo.com/chart" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
-        <div id="velaFallback">
-          <div style="font-size:16px;font-weight:800;color:var(--gold);">⚡ شارت Vela من LuxAlgo</div>
-          <div style="font-size:13px;color:var(--text-muted);max-width:440px;line-height:1.6;">
-            إذا منع موقع <b>vela.luxalgo.com</b> العرض داخل إطار مضمّن في متصفحك، يمكنك فتحه مباشرة في نافذة جديدة أو تبديل العرض إلى الشارت الداخلي.
-          </div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
-            <a id="openVelaExternalLink" href="https://vela.luxalgo.com/chart" target="_blank" rel="noopener noreferrer" class="btn btn-gold" style="text-decoration:none;">🚀 فتح Vela في نافذة جديدة</a>
-            <button type="button" id="switchToCanvasBtn" class="btn btn-dark">🕯️ عرض الشارت الداخلي</button>
-          </div>
-        </div>
       </div>
     </section>
 
@@ -913,7 +885,7 @@
       let finnhubKey = "";
       let lastAutoScanStamp = "";
 
-      const toggles = { ema: true, bb: true, fib: true, sr: true, vela: false };
+      const toggles = { ema: true, bb: true, fib: true, sr: true };
 
       const pairSelect = document.getElementById("pairSelect");
       PAIRS_14.forEach(p => {
@@ -937,7 +909,7 @@
           toggles.ema = true;
           toggles.bb = true;
         }
-        document.querySelectorAll(".ind-btn").forEach(btn => {
+        document.querySelectorAll(".ind-btn[data-ind]").forEach(btn => {
           const k = btn.dataset.ind;
           if (k in toggles) btn.classList.toggle("active", toggles[k]);
         });
@@ -950,33 +922,8 @@
         return `${VELA_BASE_URL}?symbol=${encodeURIComponent(cleanSym)}&interval=${encodeURIComponent(interval)}`;
       }
 
-      function syncVelaChart() {
-        const url = buildVelaUrl();
-        const iframe = document.getElementById("velaFrame");
-        const extLink = document.getElementById("openVelaExternalLink");
-        if (extLink) extLink.href = url;
-        if (!toggles.vela) return;
-        iframe.style.display = "block";
-        document.getElementById("candleCanvas").style.display = "none";
-        document.getElementById("velaFallback").style.display = "none";
-        if (iframe.src !== url) {
-          iframe.src = url;
-        }
-      }
-
-      document.getElementById("velaFrame").addEventListener("error", () => {
-        if (!toggles.vela) return;
-        document.getElementById("velaFrame").style.display = "none";
-        document.getElementById("velaFallback").style.display = "flex";
-      });
-
-      document.getElementById("switchToCanvasBtn").addEventListener("click", () => {
-        toggles.vela = false;
-        document.getElementById("velaToggleBtn").classList.remove("active");
-        document.getElementById("velaFrame").style.display = "none";
-        document.getElementById("velaFallback").style.display = "none";
-        document.getElementById("candleCanvas").style.display = "block";
-        drawChart();
+      document.getElementById("openVelaTabBtn").addEventListener("click", () => {
+        window.open(buildVelaUrl(), "_blank", "noopener,noreferrer");
       });
 
       document.querySelectorAll(".tab-btn").forEach(btn => {
@@ -994,7 +941,6 @@
           btn.classList.add("active");
           currentTimeframe = btn.dataset.tf;
           updateHeaderTitles();
-          syncVelaChart();
           analyzeCurrentPair();
         });
       });
@@ -1003,7 +949,6 @@
         currentSymbol = pairSelect.value;
         updateHeaderTitles();
         connectFinnhub(currentSymbol);
-        syncVelaChart();
         analyzeCurrentPair();
       });
 
@@ -1017,7 +962,6 @@
           setTimeframeUI("15M");
         }
         syncChartTogglesToStrategy(currentStrategy);
-        syncVelaChart();
         analyzeCurrentPair();
       });
 
@@ -1041,23 +985,12 @@
         document.getElementById("chartTitle").textContent = `${currentSymbol} — ${currentTimeframe}`;
       }
 
-      document.querySelectorAll(".ind-btn").forEach(btn => {
+      document.querySelectorAll(".ind-btn[data-ind]").forEach(btn => {
         btn.addEventListener("click", () => {
           const ind = btn.dataset.ind;
           toggles[ind] = !toggles[ind];
           btn.classList.toggle("active", toggles[ind]);
-          if (ind === "vela") {
-            if (toggles.vela) {
-              syncVelaChart();
-            } else {
-              document.getElementById("velaFrame").style.display = "none";
-              document.getElementById("velaFallback").style.display = "none";
-              document.getElementById("candleCanvas").style.display = "block";
-              drawChart();
-            }
-          } else {
-            drawChart();
-          }
+          drawChart();
         });
       });
 
@@ -1226,10 +1159,7 @@
           signalReason.textContent = a.reason;
 
           renderMarketTab(a);
-
-          if (!toggles.vela) {
-            drawChart();
-          }
+          drawChart();
         } catch (_) {
           signalBox.textContent = "⚠️ خطأ اتصال";
           signalReason.textContent = "تعذر الاتصال بالسيرفر، تأكد من الإنترنت وأعد المحاولة.";
@@ -1237,7 +1167,7 @@
       }
 
       function drawChart() {
-        if (!lastChartData || !lastChartData.candles || toggles.vela) return;
+        if (!lastChartData || !lastChartData.candles) return;
         const canvas = document.getElementById("candleCanvas");
         const rect = canvas.parentElement.getBoundingClientRect();
         canvas.width = rect.width;
@@ -1357,9 +1287,7 @@
         });
       }
 
-      window.addEventListener("resize", () => {
-        if (!toggles.vela) drawChart();
-      });
+      window.addEventListener("resize", drawChart);
 
       async function runManualScan() {
         const box = document.getElementById("scanResults");
@@ -1401,7 +1329,6 @@
             pairSelect.value = currentSymbol;
             updateHeaderTitles();
             connectFinnhub(currentSymbol);
-            syncVelaChart();
             analyzeCurrentPair();
           });
         });
@@ -1664,7 +1591,6 @@
             pairSelect.value = currentSymbol;
             updateHeaderTitles();
             connectFinnhub(currentSymbol);
-            syncVelaChart();
             analyzeCurrentPair(true);
 
             const items = data.confirmed.map(c =>
