@@ -60,14 +60,14 @@ thread_local = threading.local()
 def get_http_session():
     if not hasattr(thread_local, "session"):
         s = requests.Session()
-        adapter = HTTPAdapter(pool_connections=10, pool_maxsize=10)
+        adapter = HTTPAdapter(pool_connections=12, pool_maxsize=12)
         s.mount("https://", adapter)
-        s.headers.update({"User-Agent": "M15-Sniper-PRO/9.3-AllUSD"})
+        s.headers.update({"User-Agent": "M15-Sniper-PRO/9.4-LiveChartScan"})
         thread_local.session = s
     return thread_local.session
 
-# الأزواج الـ 14 المعتمدة + بقية أزواج الدولار الرئيسية (USD Majors)
-PAIRS_14 = [
+# الأزواج الـ 19 المعتمدة (14 أساسية + جميع أزواج الدولار الرئيسية)
+PAIRS_19 = [
     "AUD/JPY", "CAD/JPY", "AUD/CAD", "GBP/AUD", "GBP/NZD",
     "USD/CAD", "EUR/JPY", "CHF/JPY", "EUR/GBP", "GBP/JPY",
     "EUR/AUD", "EUR/NZD", "EUR/USD", "GBP/CAD",
@@ -190,9 +190,9 @@ def check_autopilot_state():
         return active, remaining
 
 # ==========================================
-# 2. Fetch Candles (Smart Candle-Boundary Cache)
+# 2. Fetch Candles (Smart Candle-Boundary Cache + Fallback)
 # ==========================================
-def fetch_candles(symbol, timeframe="15M", outputsize=300):
+def fetch_candles(symbol, timeframe="15M", outputsize=260):
     symbol = normalize_symbol(symbol)
     tf_upper = str(timeframe or "15M").strip().upper()
     interval = TIMEFRAME_MAP.get(tf_upper, "15min")
@@ -264,6 +264,13 @@ def fetch_candles(symbol, timeframe="15M", outputsize=300):
         except Exception:
             last_error = "انقطع الاتصال المؤقت بالسيرفر — أعد المحاولة بعد ثوانٍ."
 
+    # إذا نفدت حصص المفاتيح في هذه اللحظة، استخدم أحدث بيانات مخزنة للزوج إن وُجدت
+    with cache_lock:
+        if cache_key in CACHE_STORE:
+            _, _, stale_df = CACHE_STORE[cache_key]
+            if stale_df is not None and len(stale_df) >= 205:
+                return stale_df.copy(), None
+
     return None, last_error
 
 def filter_closed_candles(df, timeframe):
@@ -283,7 +290,6 @@ def calculate_indicators(closed_df):
     high = df["high"]
     low = df["low"]
 
-    # 1. Bollinger Bands (15, 2.0 & 2.3, ddof=0) لـ v1 A+ و S3 و v5.3
     sma15 = close.rolling(window=15, min_periods=15).mean()
     std15 = close.rolling(window=15, min_periods=15).std(ddof=0)
     df["bb_mid"] = sma15
@@ -292,7 +298,6 @@ def calculate_indicators(closed_df):
     df["bb_upper_23"] = sma15 + (2.3 * std15)
     df["bb_lower_23"] = sma15 - (2.3 * std15)
 
-    # 2. Bollinger Bands (20, 2.0, ddof=1) + Z-Score(20) لـ V1_Original و F4
     sma20 = close.rolling(window=20, min_periods=20).mean()
     std20 = close.rolling(window=20, min_periods=20).std()
     df["bb20_mid"] = sma20
@@ -300,10 +305,8 @@ def calculate_indicators(closed_df):
     df["bb20_lower"] = sma20 - (2.0 * std20)
     df["zscore20"] = (close - sma20) / std20.replace(0.0, np.nan)
 
-    # 3. EMA 200 (adjust=False)
     df["ema200"] = close.ewm(span=200, min_periods=200, adjust=False).mean()
 
-    # 4. Wilder RSI (14) و Wilder RSI (7)
     delta = close.diff()
     gain = delta.clip(lower=0.0)
     loss = -delta.clip(upper=0.0)
@@ -322,7 +325,6 @@ def calculate_indicators(closed_df):
     df.loc[(al7 == 0.0) & (ag7 > 0.0), "rsi7"] = 100.0
     df.loc[(al7 == 0.0) & (ag7 == 0.0), "rsi7"] = 50.0
 
-    # 5. Wilder ATR (14) + Wilder ADX (14)
     prev_close = close.shift(1)
     tr = pd.concat([
         high - low,
@@ -342,7 +344,6 @@ def calculate_indicators(closed_df):
     dx = 100.0 * (pdi - mdi).abs() / (pdi + mdi).replace(0.0, np.nan)
     df["adx"] = dx.ewm(alpha=1.0 / 14.0, min_periods=14, adjust=False).mean()
 
-    # 6. Stochastic (9, 5) للاستراتيجية 5 (H1)
     lowest_low = low.rolling(window=9, min_periods=9).min()
     highest_high = high.rolling(window=9, min_periods=9).max()
     denom = (highest_high - lowest_low).replace(0.0, np.nan)
@@ -595,7 +596,6 @@ def get_bb_columns_for_strategy(strategy_id):
     return "bb_upper", "bb_lower"
 
 def build_strategy_indicators_snapshot(c, strategy_id, timeframe, decimals):
-    """إرجاع المؤشرات الخاصة بالاستراتيجية المختارة أو الفريم النشط."""
     def fmt(col, dig=None):
         if col not in c or pd.isna(c[col]):
             return None
@@ -729,11 +729,11 @@ def evaluate_strategy(closed_df, live_price, symbol, strategy_id, timeframe="15M
 def scan_single_pair(sym, timeframe, strategy):
     df, err = fetch_candles(sym, timeframe)
     if err or df is None:
-        return None
+        return sym, {"signal": "WAIT", "reason": err or "تعذر جلب البيانات", "confidence": 0, "live_price": None}, False
     closed_df, live_price = filter_closed_candles(df, timeframe)
     closed_df = calculate_indicators(closed_df)
     res = evaluate_strategy(closed_df, live_price, sym, strategy, timeframe)
-    return sym, res
+    return sym, res, True
 
 # ==========================================
 # 4. Autopilot Routes (6 Hours)
@@ -847,23 +847,25 @@ def api_scan(
                 "error": "توقف الرادار التلقائي بعد انتهاء مدة الـ 6 ساعات أو تم إيقافه يدوياً."
             })
 
-    target_pairs = PAIRS_14
+    target_pairs = PAIRS_19
     confirmed = []
     scanned_count = 0
+    errors_list = []
 
-    with ThreadPoolExecutor(max_workers=6) as executor:
+    with ThreadPoolExecutor(max_workers=4) as executor:
         futures = {executor.submit(scan_single_pair, sym, tf, strategy): sym for sym in target_pairs}
         for future in as_completed(futures):
             try:
-                outcome = future.result()
-            except Exception:
+                sym, res, ok_flag = future.result()
+            except Exception as exc:
+                errors_list.append(str(exc))
                 continue
-            if outcome is None:
-                continue
-            sym, res = outcome
-            scanned_count += 1
+            if ok_flag:
+                scanned_count += 1
+            else:
+                errors_list.append(f"{sym}: {res.get('reason', 'تعذر الجلب')}")
 
-            if res["signal"] in ("CALL", "PUT"):
+            if ok_flag and res["signal"] in ("CALL", "PUT"):
                 confirmed.append({
                     "symbol": sym,
                     "signal": res["signal"],
@@ -877,7 +879,8 @@ def api_scan(
         "mode": m,
         "scanned": scanned_count,
         "total": len(target_pairs),
-        "confirmed": confirmed
+        "confirmed": confirmed,
+        "note": errors_list[0] if (scanned_count == 0 and errors_list) else ""
     })
 
 if __name__ == "__main__":
