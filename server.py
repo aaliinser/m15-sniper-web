@@ -62,15 +62,16 @@ def get_http_session():
         s = requests.Session()
         adapter = HTTPAdapter(pool_connections=10, pool_maxsize=10)
         s.mount("https://", adapter)
-        s.headers.update({"User-Agent": "M15-Sniper-PRO/9.1-LightTune"})
+        s.headers.update({"User-Agent": "M15-Sniper-PRO/9.3-AllUSD"})
         thread_local.session = s
     return thread_local.session
 
-# الأزواج الـ 14 المعتمدة بعد الاختبار الرجوعي
+# الأزواج الـ 14 المعتمدة + بقية أزواج الدولار الرئيسية (USD Majors)
 PAIRS_14 = [
     "AUD/JPY", "CAD/JPY", "AUD/CAD", "GBP/AUD", "GBP/NZD",
     "USD/CAD", "EUR/JPY", "CHF/JPY", "EUR/GBP", "GBP/JPY",
-    "EUR/AUD", "EUR/NZD", "EUR/USD", "GBP/CAD" "USD/JPY",
+    "EUR/AUD", "EUR/NZD", "EUR/USD", "GBP/CAD",
+    "USD/JPY", "GBP/USD", "USD/CHF", "AUD/USD", "NZD/USD"
 ]
 
 TIMEFRAME_MAP = {
@@ -91,6 +92,45 @@ TIMEFRAME_SECONDS = {
 CALM_HOURS_V1 = {22, 23, 0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14}
 ALLOWED_HOURS_S3 = {22, 23, 0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14}
 
+STRATEGY_META = {
+    "1": {
+        "name": "v1 A+ الأساسية",
+        "timeframe": "15M",
+        "expiry": "15د",
+        "indicators_desc": "BB(15, 2.0) + EMA(200) + RSI(14) + ATR(14)"
+    },
+    "2": {
+        "name": "V1_Original",
+        "timeframe": "15M",
+        "expiry": "30د",
+        "indicators_desc": "BB(20, 2.0) + RSI(7) + ADX(14) | بدون JPY"
+    },
+    "3": {
+        "name": "S3_Calm_Plus_Day",
+        "timeframe": "15M",
+        "expiry": "30د",
+        "indicators_desc": "BB(15, 2.0) + RSI(14) + ADX(14) | بدون JPY"
+    },
+    "4": {
+        "name": "F4_Z2.5_R14_25",
+        "timeframe": "5M",
+        "expiry": "5د",
+        "indicators_desc": "Z-Score(20, ±2.25) + BB(20, 2.0) + RSI(14) + ADX(14)"
+    },
+    "5": {
+        "name": "Stochastic Extreme",
+        "timeframe": "1H",
+        "expiry": "60د",
+        "indicators_desc": "Stochastic(9, 5) + EMA(200)"
+    },
+    "6": {
+        "name": "v5.3 الدفاعية",
+        "timeframe": "15M",
+        "expiry": "15د",
+        "indicators_desc": "BB(15, 2.3) + EMA(200) + حظر ليلي"
+    }
+}
+
 def normalize_symbol(raw_sym):
     sym = str(raw_sym or "AUD/JPY").strip().upper()
     if "/" not in sym and len(sym) == 6:
@@ -98,7 +138,7 @@ def normalize_symbol(raw_sym):
     return sym
 
 def normalize_strategy(raw_strat):
-    s = str(raw_strat or "1").strip().lower()
+    s = str(raw_strat or "0").strip().lower()
     if s in ("0", "all", "auto") or "0." in s:
         return "0"
     if s in ("1", "sniper", "a+", "v1_aplus", "default") or "1." in s:
@@ -113,7 +153,7 @@ def normalize_strategy(raw_strat):
         return "5"
     if s in ("6", "v53", "v5.3", "defensive") or "6." in s:
         return "6"
-    return "1"
+    return "0"
 
 def get_price_decimals(symbol):
     return 3 if "JPY" in symbol else 5
@@ -255,6 +295,7 @@ def calculate_indicators(closed_df):
     # 2. Bollinger Bands (20, 2.0, ddof=1) + Z-Score(20) لـ V1_Original و F4
     sma20 = close.rolling(window=20, min_periods=20).mean()
     std20 = close.rolling(window=20, min_periods=20).std()
+    df["bb20_mid"] = sma20
     df["bb20_upper"] = sma20 + (2.0 * std20)
     df["bb20_lower"] = sma20 - (2.0 * std20)
     df["zscore20"] = (close - sma20) / std20.replace(0.0, np.nan)
@@ -310,9 +351,34 @@ def calculate_indicators(closed_df):
 
     return df
 
-def detect_sr_and_fib(closed_df, symbol):
+def detect_sr_and_fib(closed_df, symbol, strategy_id="1", timeframe="15M"):
+    """حساب الدعوم والمقاومات وفيبوناتشي بمعايرة تناسب الاستراتيجية والفريم."""
     decimals = get_price_decimals(symbol)
-    recent = closed_df.tail(120)
+    tf = str(timeframe or "15M").upper()
+    sid = str(strategy_id or "1")
+
+    if sid == "4" or tf == "5M":
+        lookback = 60
+        atr_mult = 0.28
+        min_touches = 2
+    elif sid == "5" or tf == "1H":
+        lookback = 150
+        atr_mult = 0.45
+        min_touches = 3
+    elif sid in ("2", "3"):
+        lookback = 96
+        atr_mult = 0.32
+        min_touches = 2
+    elif sid == "6":
+        lookback = 120
+        atr_mult = 0.40
+        min_touches = 3
+    else:
+        lookback = 120
+        atr_mult = 0.35
+        min_touches = 3
+
+    recent = closed_df.tail(lookback)
     swing_high = float(recent["high"].max())
     swing_low = float(recent["low"].min())
     diff = max(swing_high - swing_low, 1e-6)
@@ -329,8 +395,8 @@ def detect_sr_and_fib(closed_df, symbol):
 
     atr_raw = closed_df["atr"].iloc[-1]
     atr_val = float(atr_raw) if not pd.isna(atr_raw) else (diff * 0.02)
-    min_tol = 0.015 if "JPY" in symbol else 0.00015
-    tol = max(atr_val * 0.35, min_tol)
+    min_tol = 0.012 if "JPY" in symbol else 0.00012
+    tol = max(atr_val * atr_mult, min_tol)
 
     candidates = list(recent["high"].values) + list(recent["low"].values)
     levels = []
@@ -345,8 +411,13 @@ def detect_sr_and_fib(closed_df, symbol):
             levels.append({"price": float(price), "touches": 1})
 
     current_close = float(closed_df["close"].iloc[-1])
-    resistances = sorted([l for l in levels if l["price"] > current_close and l["touches"] >= 3], key=lambda x: x["price"])[:2]
-    supports = sorted([l for l in levels if l["price"] <= current_close and l["touches"] >= 3], key=lambda x: -x["price"])[:2]
+    resistances = sorted([l for l in levels if l["price"] > current_close and l["touches"] >= min_touches], key=lambda x: x["price"])[:3]
+    supports = sorted([l for l in levels if l["price"] <= current_close and l["touches"] >= min_touches], key=lambda x: -x["price"])[:3]
+
+    if not resistances:
+        resistances = sorted([l for l in levels if l["price"] > current_close], key=lambda x: x["price"])[:2]
+    if not supports:
+        supports = sorted([l for l in levels if l["price"] <= current_close], key=lambda x: -x["price"])[:2]
 
     return resistances, supports, fib_levels
 
@@ -357,6 +428,30 @@ def get_gaza_entry_hour(closed_df, timeframe):
         close_ts = int(closed_df["open_ts"].iloc[-1]) + tf_sec
         return datetime.datetime.fromtimestamp(close_ts, tz=UTC_TZ).astimezone(DISPLAY_TZ).hour
     return datetime.datetime.now(DISPLAY_TZ).hour
+
+def _calc_dynamic_confidence(base: int, rsi_val: float, adx_val: float, z_val: float, is_call: bool) -> int:
+    score = float(base)
+    if is_call:
+        if rsi_val <= 28.0:
+            score += 6.0
+        elif rsi_val <= 36.0:
+            score += 3.0
+        if abs(z_val) >= 2.35:
+            score += 4.0
+    else:
+        if rsi_val >= 72.0:
+            score += 6.0
+        elif rsi_val >= 64.0:
+            score += 3.0
+        if abs(z_val) >= 2.35:
+            score += 4.0
+
+    if adx_val < 20.0:
+        score += 4.0
+    elif adx_val < 25.0:
+        score += 2.0
+
+    return int(max(55, min(78, round(score))))
 
 def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe):
     """تقييم استراتيجية محددة (1..6) وإرجاع (signal, reason, confidence)."""
@@ -395,22 +490,18 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe):
     adx = float(c["adx"]) if not pd.isna(c["adx"]) else 50.0
     z20 = float(c["zscore20"]) if not pd.isna(c["zscore20"]) else 0.0
 
-    # ==========================================
-    # Strategy 1 (الأساسية): v1 A+ (فريم 15M -> انتهاء 15د)
-    # ==========================================
     if strategy_id == "1":
         body_size = abs(close_p - open_p)
         not_blowout = (atr <= 0.0) or (body_size <= 2.2 * atr)
 
         if close_p > ema200 and close_p <= bb15_l and r14 <= 42.0 and not_blowout:
-            return "CALL", f"[v1 A+ | انتهاء 15د] إغلاق <= BB(15,2.0) وفوق EMA200 (RSI={r14:.1f})", 62
+            conf = _calc_dynamic_confidence(58, r14, adx, z20, is_call=True)
+            return "CALL", f"[v1 A+ | انتهاء 15د] إغلاق <= BB(15,2.0) وفوق EMA200 (RSI={r14:.1f})", conf
         if close_p < ema200 and close_p >= bb15_u and r14 >= 58.0 and not_blowout:
-            return "PUT", f"[v1 A+ | انتهاء 15د] إغلاق >= BB(15,2.0) وتحت EMA200 (RSI={r14:.1f})", 62
+            conf = _calc_dynamic_confidence(58, r14, adx, z20, is_call=False)
+            return "PUT", f"[v1 A+ | انتهاء 15د] إغلاق >= BB(15,2.0) وتحت EMA200 (RSI={r14:.1f})", conf
         return "WAIT", "[v1 A+] بانتظار إغلاق شمعة A+ خارج BB(15,2.0) مع توافق EMA 200", 0
 
-    # ==========================================
-    # Strategy 2: V1_Original (تخفيف خفيف: RSI7 22/78 + ADX < 27 + ساعات 22-08 و 13-14 غزة | 15M -> 30د)
-    # ==========================================
     if strategy_id == "2":
         if is_jpy:
             return "WAIT", "[V1_Original | انتهاء 30د] أزواج الين (JPY) مستبعدة في هذه الاستراتيجية.", 0
@@ -420,14 +511,13 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe):
             return "WAIT", f"[V1_Original | انتهاء 30د] السوق ترندي (ADX={adx:.1f} >= 27).", 0
 
         if close_p < open_p and close_p < bb20_l and r7 < 22.0:
-            return "CALL", f"[V1_Original | انتهاء 30د] شمعة هابطة تحت BB(20,2.0) + RSI7={r7:.1f} + ADX={adx:.1f}", 62
+            conf = _calc_dynamic_confidence(59, r7, adx, z20, is_call=True)
+            return "CALL", f"[V1_Original | انتهاء 30د] شمعة هابطة تحت BB(20,2.0) + RSI7={r7:.1f} + ADX={adx:.1f}", conf
         if close_p > open_p and close_p > bb20_u and r7 > 78.0:
-            return "PUT", f"[V1_Original | انتهاء 30د] شمعة صاعدة فوق BB(20,2.0) + RSI7={r7:.1f} + ADX={adx:.1f}", 62
+            conf = _calc_dynamic_confidence(59, r7, adx, z20, is_call=False)
+            return "PUT", f"[V1_Original | انتهاء 30د] شمعة صاعدة فوق BB(20,2.0) + RSI7={r7:.1f} + ADX={adx:.1f}", conf
         return "WAIT", f"[V1_Original | انتهاء 30د] مراقبة BB(20,2.0) + RSI7 ({r7:.1f}) | ADX={adx:.1f}", 0
 
-    # ==========================================
-    # Strategy 3: S3_Calm_Plus_Day (تخفيف خفيف: RSI14 30/70 + ADX < 27 | 15M -> 30د)
-    # ==========================================
     if strategy_id == "3":
         if is_jpy:
             return "WAIT", "[S3_Calm_Plus_Day | انتهاء 30د] أزواج الين (JPY) مستبعدة في هذه الاستراتيجية.", 0
@@ -437,27 +527,25 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe):
             return "WAIT", f"[S3_Calm_Plus_Day | انتهاء 30د] السوق ترندي (ADX={adx:.1f} >= 27).", 0
 
         if r14 <= 30.0 and close_p <= bb15_l:
-            return "CALL", f"[S3_Calm_Plus_Day | انتهاء 30د] تشبع RSI14={r14:.1f} وإغلاق <= BB(15,2.0) | ADX={adx:.1f}", 61
+            conf = _calc_dynamic_confidence(58, r14, adx, z20, is_call=True)
+            return "CALL", f"[S3_Calm_Plus_Day | انتهاء 30د] تشبع RSI14={r14:.1f} وإغلاق <= BB(15,2.0) | ADX={adx:.1f}", conf
         if r14 >= 70.0 and close_p >= bb15_u:
-            return "PUT", f"[S3_Calm_Plus_Day | انتهاء 30د] تشبع RSI14={r14:.1f} وإغلاق >= BB(15,2.0) | ADX={adx:.1f}", 61
+            conf = _calc_dynamic_confidence(58, r14, adx, z20, is_call=False)
+            return "PUT", f"[S3_Calm_Plus_Day | انتهاء 30د] تشبع RSI14={r14:.1f} وإغلاق >= BB(15,2.0) | ADX={adx:.1f}", conf
         return "WAIT", f"[S3_Calm_Plus_Day | انتهاء 30د] مراقبة RSI14 ({r14:.1f}) مع BB(15,2.0) | ADX={adx:.1f}", 0
 
-    # ==========================================
-    # Strategy 4: F4_Z2.5_R14_25 (تخفيف خفيف: Z-Score ±2.25 + RSI14 25/75 + ADX < 25 | 5M -> 5د)
-    # ==========================================
     if strategy_id == "4":
         if adx >= 25.0:
             return "WAIT", f"[F4_Z2.25_R14_25 | فريم 5M / انتهاء 5د] السوق ترندي (ADX={adx:.1f} >= 25).", 0
 
         if close_p < open_p and z20 < -2.25 and r14 < 25.0:
-            return "CALL", f"[F4_Z2.25_R14_25 | انتهاء 5د] انحراف Z={z20:.2f} + RSI14={r14:.1f} + ADX={adx:.1f}", 61
+            conf = _calc_dynamic_confidence(58, r14, adx, z20, is_call=True)
+            return "CALL", f"[F4_Z2.25_R14_25 | انتهاء 5د] انحراف Z={z20:.2f} + RSI14={r14:.1f} + ADX={adx:.1f}", conf
         if close_p > open_p and z20 > 2.25 and r14 > 75.0:
-            return "PUT", f"[F4_Z2.25_R14_25 | انتهاء 5د] انحراف Z={z20:.2f} + RSI14={r14:.1f} + ADX={adx:.1f}", 61
+            conf = _calc_dynamic_confidence(58, r14, adx, z20, is_call=False)
+            return "PUT", f"[F4_Z2.25_R14_25 | انتهاء 5د] انحراف Z={z20:.2f} + RSI14={r14:.1f} + ADX={adx:.1f}", conf
         return "WAIT", f"[F4_Z2.25_R14_25 | انتهاء 5د] مراقبة Z-Score ({z20:.2f}) + RSI14 ({r14:.1f}) | ADX={adx:.1f}", 0
 
-    # ==========================================
-    # Strategy 5: H1 Stochastic Extreme Reversal (فريم 1H)
-    # ==========================================
     if strategy_id == "5":
         k_curr = float(c["stoch_k"])
         d_curr = float(c["stoch_d"])
@@ -465,14 +553,11 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe):
         d_prev = float(prev["stoch_d"])
 
         if close_p > ema200 and k_prev <= d_prev and k_curr > d_curr and k_curr < 10.0:
-            return "CALL", f"[Stoch H1] تقاطع صاعد Stoch(9,5) تحت 10 (K={k_curr:.1f}, D={d_curr:.1f}) فوق EMA200", 60
+            return "CALL", f"[Stoch H1] تقاطع صاعد Stoch(9,5) تحت 10 (K={k_curr:.1f}, D={d_curr:.1f}) فوق EMA200", 62
         if close_p < ema200 and k_prev >= d_prev and k_curr < d_curr and k_curr > 90.0:
-            return "PUT", f"[Stoch H1] تقاطع هابط Stoch(9,5) فوق 90 (K={k_curr:.1f}, D={d_curr:.1f}) تحت EMA200", 60
+            return "PUT", f"[Stoch H1] تقاطع هابط Stoch(9,5) فوق 90 (K={k_curr:.1f}, D={d_curr:.1f}) تحت EMA200", 62
         return "WAIT", f"[Stoch H1] مراقبة Stoch(9,5) (K={k_curr:.1f}, D={d_curr:.1f}) مع EMA200", 0
 
-    # ==========================================
-    # Strategy 6 (الدفاعية): v5.3 الصارمة (فريم 15M -> انتهاء 15د)
-    # ==========================================
     if strategy_id == "6":
         now_local = datetime.datetime.now(DISPLAY_TZ)
         if now_local.weekday() >= 5:
@@ -492,12 +577,12 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe):
             pips_out = (bb23_l - close_p) / pip_size
             with cooldown_lock:
                 PAIR_SIGNAL_COOLDOWN[symbol] = now_ts + PAIR_COOLDOWN_SECONDS
-            return "CALL", f"[v5.3 دفاعي | انتهاء 15د] اختراق سفلي BB(15,2.3) بـ {pips_out:.1f} نقطة فوق EMA200", 60
+            return "CALL", f"[v5.3 دفاعي | انتهاء 15د] اختراق سفلي BB(15,2.3) بـ {pips_out:.1f} نقطة فوق EMA200", 63
         if close_p < ema200 and (close_p - bb23_u) >= pip_size:
             pips_out = (close_p - bb23_u) / pip_size
             with cooldown_lock:
                 PAIR_SIGNAL_COOLDOWN[symbol] = now_ts + PAIR_COOLDOWN_SECONDS
-            return "PUT", f"[v5.3 دفاعي | انتهاء 15د] اختراق علوي BB(15,2.3) بـ {pips_out:.1f} نقطة تحت EMA200", 60
+            return "PUT", f"[v5.3 دفاعي | انتهاء 15د] اختراق علوي BB(15,2.3) بـ {pips_out:.1f} نقطة تحت EMA200", 63
         return "WAIT", "[v5.3 دفاعي] بانتظار اختراق BB(15,2.3) بمسافة >= 1.0 نقطة مع EMA200", 0
 
     return "WAIT", "استراتيجية غير معروفة.", 0
@@ -508,6 +593,73 @@ def get_bb_columns_for_strategy(strategy_id):
     if strategy_id == "6":
         return "bb_upper_23", "bb_lower_23"
     return "bb_upper", "bb_lower"
+
+def build_strategy_indicators_snapshot(c, strategy_id, timeframe, decimals):
+    """إرجاع المؤشرات الخاصة بالاستراتيجية المختارة أو الفريم النشط."""
+    def fmt(col, dig=None):
+        if col not in c or pd.isna(c[col]):
+            return None
+        d = decimals if dig is None else dig
+        return round(float(c[col]), d)
+
+    sid = strategy_id
+    if sid == "0":
+        sid = "4" if timeframe == "5M" else ("5" if timeframe == "1H" else "1")
+
+    meta = STRATEGY_META.get(sid, STRATEGY_META["1"])
+    items = []
+
+    if sid == "1":
+        items = [
+            {"label": "BB Upper (15, 2.0)", "value": fmt("bb_upper")},
+            {"label": "BB Lower (15, 2.0)", "value": fmt("bb_lower")},
+            {"label": "EMA 200", "value": fmt("ema200")},
+            {"label": "RSI (14)", "value": fmt("rsi", 1)},
+            {"label": "ATR (14)", "value": fmt("atr", min(decimals + 1, 6))},
+        ]
+    elif sid == "2":
+        items = [
+            {"label": "BB Upper (20, 2.0)", "value": fmt("bb20_upper")},
+            {"label": "BB Lower (20, 2.0)", "value": fmt("bb20_lower")},
+            {"label": "RSI (7)", "value": fmt("rsi7", 1)},
+            {"label": "ADX (14)", "value": fmt("adx", 1)},
+        ]
+    elif sid == "3":
+        items = [
+            {"label": "BB Upper (15, 2.0)", "value": fmt("bb_upper")},
+            {"label": "BB Lower (15, 2.0)", "value": fmt("bb_lower")},
+            {"label": "RSI (14)", "value": fmt("rsi", 1)},
+            {"label": "ADX (14)", "value": fmt("adx", 1)},
+        ]
+    elif sid == "4":
+        items = [
+            {"label": "Z-Score (20)", "value": fmt("zscore20", 2)},
+            {"label": "BB Upper (20, 2.0)", "value": fmt("bb20_upper")},
+            {"label": "BB Lower (20, 2.0)", "value": fmt("bb20_lower")},
+            {"label": "RSI (14)", "value": fmt("rsi", 1)},
+            {"label": "ADX (14)", "value": fmt("adx", 1)},
+        ]
+    elif sid == "5":
+        items = [
+            {"label": "Stoch %K (9, 5)", "value": fmt("stoch_k", 1)},
+            {"label": "Stoch %D (9, 5)", "value": fmt("stoch_d", 1)},
+            {"label": "EMA 200", "value": fmt("ema200")},
+        ]
+    elif sid == "6":
+        items = [
+            {"label": "BB Upper (15, 2.3)", "value": fmt("bb_upper_23")},
+            {"label": "BB Lower (15, 2.3)", "value": fmt("bb_lower_23")},
+            {"label": "EMA 200", "value": fmt("ema200")},
+            {"label": "ATR (14)", "value": fmt("atr", min(decimals + 1, 6))},
+        ]
+
+    return {
+        "active_strategy_id": sid,
+        "strategy_name": meta["name"],
+        "expiry": meta["expiry"],
+        "description": meta["indicators_desc"],
+        "items": items
+    }
 
 def evaluate_strategy(closed_df, live_price, symbol, strategy_id, timeframe="15M"):
     decimals = get_price_decimals(symbol)
@@ -521,11 +673,12 @@ def evaluate_strategy(closed_df, live_price, symbol, strategy_id, timeframe="15M
             "confidence": 0,
             "live_price": round(live_price, decimals),
             "bb_upper": None, "bb_lower": None, "ema200": None,
-            "resistances": [], "supports": [], "fib": {}
+            "resistances": [], "supports": [], "fib": {},
+            "strategy_indicators": {"items": []}
         }
 
-    resistances, supports, fib_levels = detect_sr_and_fib(closed_df, symbol)
     c = closed_df.iloc[-1]
+    matched_id = strategy_id
 
     if strategy_id == "0":
         if tf == "5M":
@@ -552,6 +705,9 @@ def evaluate_strategy(closed_df, live_price, symbol, strategy_id, timeframe="15M
         signal, reason, confidence = evaluate_single_strategy(closed_df, symbol, strategy_id, tf)
         bb_u_col, bb_l_col = get_bb_columns_for_strategy(strategy_id)
 
+    resistances, supports, fib_levels = detect_sr_and_fib(closed_df, symbol, strategy_id=matched_id, timeframe=tf)
+    strat_ind = build_strategy_indicators_snapshot(c, strategy_id, tf, decimals)
+
     bb_u_val = float(c[bb_u_col]) if not pd.isna(c[bb_u_col]) else None
     bb_l_val = float(c[bb_l_col]) if not pd.isna(c[bb_l_col]) else None
     ema200_val = float(c["ema200"]) if not pd.isna(c["ema200"]) else None
@@ -566,7 +722,8 @@ def evaluate_strategy(closed_df, live_price, symbol, strategy_id, timeframe="15M
         "ema200": round(ema200_val, decimals) if ema200_val is not None else None,
         "resistances": [{"price": round(r["price"], decimals), "touches": r["touches"]} for r in resistances],
         "supports": [{"price": round(s["price"], decimals), "touches": s["touches"]} for s in supports],
-        "fib": fib_levels
+        "fib": fib_levels,
+        "strategy_indicators": strat_ind
     }
 
 def scan_single_pair(sym, timeframe, strategy):
@@ -628,7 +785,7 @@ def index():
 def api_analyze(
     symbol: str = Query(default="AUD/JPY"),
     timeframe: str = Query(default="15M"),
-    strategy: str = Query(default="1")
+    strategy: str = Query(default="0")
 ):
     sym = normalize_symbol(symbol)
     tf = str(timeframe).upper()
@@ -675,7 +832,7 @@ def api_analyze(
 @app.get("/scan")
 def api_scan(
     timeframe: str = Query(default="15M"),
-    strategy: str = Query(default="1"),
+    strategy: str = Query(default="0"),
     mode: str = Query(default="manual")
 ):
     tf = str(timeframe).upper()
