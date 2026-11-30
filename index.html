@@ -192,14 +192,19 @@
       color: #fff;
     }
 
+    .btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
     .btn-gold { background: var(--gold); color: #090d16; }
-    .btn-gold:hover { background: var(--gold-hover); }
+    .btn-gold:hover:not(:disabled) { background: var(--gold-hover); }
     .btn-dark { background: var(--bg-card); border: 1px solid var(--border); color: var(--text-main); }
-    .btn-dark:hover { border-color: var(--gold); }
+    .btn-dark:hover:not(:disabled) { border-color: var(--gold); }
     .btn-green { background: var(--green); color: #052e16; }
-    .btn-green:hover { filter: brightness(1.08); }
+    .btn-green:hover:not(:disabled) { filter: brightness(1.08); }
     .btn-red { background: var(--red); color: #fff; }
-    .btn-red:hover { filter: brightness(1.08); }
+    .btn-red:hover:not(:disabled) { filter: brightness(1.08); }
 
     .form-group { margin-bottom: 10px; }
     .form-group label {
@@ -479,7 +484,7 @@
       justify-content: space-between;
       align-items: center;
       gap: 10px;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
 
     .chart-title {
@@ -510,27 +515,75 @@
     .ind-btn.active[data-ind="bb"] { border-color: var(--purple); color: #c4b5fd; }
     .ind-btn.active[data-ind="fib"] { border-color: var(--pink); color: #f9a8d4; }
     .ind-btn.active[data-ind="sr"] { border-color: var(--blue); color: #93c5fd; }
-    .ind-btn.vela-link-btn {
-      background: rgba(59, 130, 246, 0.16);
-      border-color: #60a5fa;
-      color: #93c5fd;
-    }
+    .ind-btn.active[data-ind="tv"] { background: #1e3a8a; border-color: #60a5fa; color: #fff; }
 
     .chart-container {
       position: relative;
       width: 100%;
-      height: 550px;
+      height: 520px;
       background: #050811;
       border: 1px solid var(--border);
       border-radius: 12px;
       overflow: hidden;
     }
 
-    #candleCanvas {
+    #tvContainer {
       width: 100%;
       height: 100%;
       display: block;
     }
+
+    #candleCanvas {
+      width: 100%;
+      height: 100%;
+      display: none;
+    }
+
+    /* شريط المؤشرات والدعوم والمقاومات المباشر أسفل الشارت */
+    .chart-footer-bar {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    @media (max-width: 800px) {
+      .chart-footer-bar { grid-template-columns: 1fr; }
+    }
+
+    .mini-panel {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      font-size: 12px;
+    }
+
+    .mini-panel-title {
+      font-weight: 800;
+      color: var(--gold);
+      margin-bottom: 6px;
+      font-size: 12px;
+    }
+
+    .chips-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .chip {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-family: monospace;
+      font-size: 11px;
+      color: #e2e8f0;
+    }
+
+    .chip.res { border-color: rgba(239, 68, 68, 0.55); color: #fca5a5; }
+    .chip.sup { border-color: rgba(16, 185, 129, 0.55); color: #6ee7b7; }
 
     .strategy-banner {
       background: var(--bg-card);
@@ -655,16 +708,16 @@
 
     <aside class="panel">
       <div class="tabs">
-        <button class="tab-btn active" data-tab="signals">🎯 مركز الإشارات</button>
-        <button class="tab-btn" data-tab="capital">💰 رأس المال</button>
-        <button class="tab-btn" data-tab="market">📊 قراءة السوق</button>
+        <button type="button" class="tab-btn active" data-tab="signals">🎯 مركز الإشارات</button>
+        <button type="button" class="tab-btn" data-tab="capital">💰 رأس المال</button>
+        <button type="button" class="tab-btn" data-tab="market">📊 قراءة السوق</button>
       </div>
 
       <div id="tab-signals" class="tab-content active">
         <div class="active-pair-row">
           <span style="font-size:12px;color:var(--text-muted)">الزوج النشط:</span>
           <span class="pair-badge" id="activePairDisplay">AUD/JPY</span>
-          <button class="btn btn-gold" id="copyPairBtn" style="padding:6px 12px;font-size:12px;">📋 نسخ</button>
+          <button type="button" class="btn btn-gold" id="copyPairBtn" style="padding:6px 12px;font-size:12px;">📋 نسخ</button>
         </div>
 
         <div class="form-group">
@@ -688,16 +741,16 @@
         <div class="form-group">
           <label>الإطار الزمني (Timeframe)</label>
           <div class="tf-grid">
-            <button class="tf-btn" data-tf="1M">1M</button>
-            <button class="tf-btn" data-tf="5M">5M</button>
-            <button class="tf-btn active" data-tf="15M">15M</button>
-            <button class="tf-btn" data-tf="1H">1H</button>
+            <button type="button" class="tf-btn" data-tf="1M">1M</button>
+            <button type="button" class="tf-btn" data-tf="5M">5M</button>
+            <button type="button" class="tf-btn active" data-tf="15M">15M</button>
+            <button type="button" class="tf-btn" data-tf="1H">1H</button>
           </div>
         </div>
 
         <div class="action-grid">
-          <button class="btn btn-dark" id="analyzeBtn">🎯 فحص الزوج الحالي</button>
-          <button class="btn btn-gold" id="scanBtn">🔍 مسح 19/19 زوجاً</button>
+          <button type="button" class="btn btn-dark" id="analyzeBtn">🎯 فحص الزوج الحالي</button>
+          <button type="button" class="btn btn-gold" id="scanBtn">🔍 مسح 19/19 زوجاً</button>
         </div>
 
         <div class="countdown-box">
@@ -843,16 +896,32 @@
       <div class="chart-header">
         <div class="chart-title" id="chartTitle">AUD/JPY — 15M</div>
         <div class="indicator-toggles">
-          <button class="ind-btn active" data-ind="ema">EMA 200</button>
-          <button class="ind-btn active" data-ind="bb">Bollinger</button>
-          <button class="ind-btn active" data-ind="fib">فيبوناتشي</button>
-          <button class="ind-btn active" data-ind="sr">الدعم/المقاومة</button>
-          <button type="button" class="ind-btn vela-link-btn" id="openVelaTabBtn">⚡ فتح Vela (LuxAlgo)</button>
+          <button type="button" class="ind-btn active" data-ind="tv" id="tvToggleBtn">📺 TradingView مباشر</button>
+          <button type="button" class="ind-btn active" data-ind="ema">EMA 200</button>
+          <button type="button" class="ind-btn active" data-ind="bb">Bollinger</button>
+          <button type="button" class="ind-btn active" data-ind="fib">فيبوناتشي</button>
+          <button type="button" class="ind-btn active" data-ind="sr">الدعم/المقاومة</button>
         </div>
       </div>
 
       <div class="chart-container">
+        <div id="tvContainer"></div>
         <canvas id="candleCanvas"></canvas>
+      </div>
+
+      <div class="chart-footer-bar">
+        <div class="mini-panel">
+          <div class="mini-panel-title" id="quickIndTitle">📐 مؤشرات الاستراتيجية النشطة</div>
+          <div class="chips-wrap" id="quickIndChips">
+            <span class="chip">بانتظار الفحص...</span>
+          </div>
+        </div>
+        <div class="mini-panel">
+          <div class="mini-panel-title">🧱 الدعوم والمقاومات المباشرة للزوج</div>
+          <div class="chips-wrap" id="quickSrChips">
+            <span class="chip">بانتظار الفحص...</span>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -867,10 +936,10 @@
     </div>
   </div>
 
+  <script src="https://s3.tradingview.com/tv.js"></script>
   <script>
     (function () {
-      const VELA_BASE_URL = "https://vela.luxalgo.com/chart";
-      const PAIRS_14 = [
+      const PAIRS_19 = [
         "AUD/JPY", "CAD/JPY", "AUD/CAD", "GBP/AUD", "GBP/NZD",
         "USD/CAD", "EUR/JPY", "CHF/JPY", "EUR/GBP", "GBP/JPY",
         "EUR/AUD", "EUR/NZD", "EUR/USD", "GBP/CAD",
@@ -884,11 +953,12 @@
       let finnhubSocket = null;
       let finnhubKey = "";
       let lastAutoScanStamp = "";
+      let isManualScanning = false;
 
-      const toggles = { ema: true, bb: true, fib: true, sr: true };
+      const toggles = { ema: true, bb: true, fib: true, sr: true, tv: true };
 
       const pairSelect = document.getElementById("pairSelect");
-      PAIRS_14.forEach(p => {
+      PAIRS_19.forEach(p => {
         const opt = document.createElement("option");
         opt.value = p;
         opt.textContent = p;
@@ -897,6 +967,56 @@
 
       const strategySelect = document.getElementById("strategySelect");
       strategySelect.value = "0";
+
+      function getStudiesForStrategy(stratId, tf) {
+        let sid = stratId;
+        if (sid === "0") {
+          sid = tf === "5M" ? "4" : (tf === "1H" ? "5" : "1");
+        }
+        if (sid === "1" || sid === "6") {
+          return ["BB@tv-basicstudies", "MAExp@tv-basicstudies", "RSI@tv-basicstudies"];
+        }
+        if (sid === "2" || sid === "3" || sid === "4") {
+          return ["BB@tv-basicstudies", "RSI@tv-basicstudies", "ADX@tv-basicstudies"];
+        }
+        if (sid === "5") {
+          return ["Stochastic@tv-basicstudies", "MAExp@tv-basicstudies"];
+        }
+        return ["BB@tv-basicstudies", "MAExp@tv-basicstudies"];
+      }
+
+      function loadTradingView() {
+        const container = document.getElementById("tvContainer");
+        if (!toggles.tv) return;
+        container.innerHTML = "";
+        if (typeof TradingView === "undefined") {
+          toggles.tv = false;
+          document.getElementById("tvToggleBtn").classList.remove("active");
+          document.getElementById("tvContainer").style.display = "none";
+          document.getElementById("candleCanvas").style.display = "block";
+          drawChart();
+          return;
+        }
+        const tvSym = "FX:" + currentSymbol.replace("/", "");
+        const tvInt = currentTimeframe === "1M" ? "1" : currentTimeframe === "5M" ? "5" : currentTimeframe === "1H" ? "60" : "15";
+        const studies = getStudiesForStrategy(currentStrategy, currentTimeframe);
+
+        new TradingView.widget({
+          autosize: true,
+          symbol: tvSym,
+          interval: tvInt,
+          timezone: "Asia/Hebron",
+          theme: "dark",
+          style: "1",
+          locale: "ar_AE",
+          toolbar_bg: "#0d1321",
+          enable_publishing: false,
+          allow_symbol_change: true,
+          hide_side_toolbar: false,
+          studies: studies,
+          container_id: "tvContainer"
+        });
+      }
 
       function syncChartTogglesToStrategy(stratId) {
         if (stratId === "2" || stratId === "4") {
@@ -915,17 +1035,6 @@
         });
       }
 
-      function buildVelaUrl() {
-        const cleanSym = currentSymbol.replace("/", "");
-        const tfMap = { "1M": "1", "5M": "5", "15M": "15", "1H": "60" };
-        const interval = tfMap[currentTimeframe] || "15";
-        return `${VELA_BASE_URL}?symbol=${encodeURIComponent(cleanSym)}&interval=${encodeURIComponent(interval)}`;
-      }
-
-      document.getElementById("openVelaTabBtn").addEventListener("click", () => {
-        window.open(buildVelaUrl(), "_blank", "noopener,noreferrer");
-      });
-
       document.querySelectorAll(".tab-btn").forEach(btn => {
         btn.addEventListener("click", () => {
           document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
@@ -941,6 +1050,7 @@
           btn.classList.add("active");
           currentTimeframe = btn.dataset.tf;
           updateHeaderTitles();
+          if (toggles.tv) loadTradingView();
           analyzeCurrentPair();
         });
       });
@@ -949,6 +1059,7 @@
         currentSymbol = pairSelect.value;
         updateHeaderTitles();
         connectFinnhub(currentSymbol);
+        if (toggles.tv) loadTradingView();
         analyzeCurrentPair();
       });
 
@@ -962,6 +1073,7 @@
           setTimeframeUI("15M");
         }
         syncChartTogglesToStrategy(currentStrategy);
+        if (toggles.tv) loadTradingView();
         analyzeCurrentPair();
       });
 
@@ -990,7 +1102,14 @@
           const ind = btn.dataset.ind;
           toggles[ind] = !toggles[ind];
           btn.classList.toggle("active", toggles[ind]);
-          drawChart();
+          if (ind === "tv") {
+            document.getElementById("tvContainer").style.display = toggles.tv ? "block" : "none";
+            document.getElementById("candleCanvas").style.display = toggles.tv ? "none" : "block";
+            if (toggles.tv) loadTradingView();
+            else drawChart();
+          } else if (!toggles.tv) {
+            drawChart();
+          }
         });
       });
 
@@ -1076,7 +1195,7 @@
         } catch (_) {}
       }
 
-      function renderMarketTab(analysis) {
+      function renderMarketTabAndFooter(analysis) {
         const si = analysis.strategy_indicators || {};
         const sName = si.strategy_name || "الاستراتيجية الحالية";
         const sDesc = si.description || "";
@@ -1085,31 +1204,47 @@
         document.getElementById("stratBannerTitle").textContent =
           `${currentSymbol} (${currentTimeframe}) — ${sName}${sExp}`;
         document.getElementById("stratBannerSub").textContent = sDesc;
+        document.getElementById("quickIndTitle").textContent =
+          `📐 مؤشرات: ${sName}${sExp}`;
 
-        const indListEl = document.getElementById("marketLevelsList");
         const items = Array.isArray(si.items) ? si.items : [];
+        const indListEl = document.getElementById("marketLevelsList");
+        const quickIndEl = document.getElementById("quickIndChips");
+
         if (items.length > 0) {
           indListEl.innerHTML = items.map(it =>
             `<div class="level-row"><span>${it.label}</span><span>${it.value ?? "--"}</span></div>`
           ).join("");
+          quickIndEl.innerHTML = items.map(it =>
+            `<span class="chip">${it.label}: <b>${it.value ?? "--"}</b></span>`
+          ).join("");
         } else {
-          indListEl.innerHTML =
-            `<div class="level-row"><span>BB Upper</span><span>${analysis.bb_upper ?? "--"}</span></div>` +
-            `<div class="level-row"><span>BB Lower</span><span>${analysis.bb_lower ?? "--"}</span></div>` +
-            `<div class="level-row"><span>EMA 200</span><span>${analysis.ema200 ?? "--"}</span></div>`;
+          indListEl.innerHTML = `<div class="level-row"><span>لا تتوفر مؤشرات حالياً</span><span>--</span></div>`;
+          quickIndEl.innerHTML = `<span class="chip">--</span>`;
         }
 
         const srEl = document.getElementById("srLevelsList");
-        const resRows = (analysis.resistances || []).map(r =>
+        const quickSrEl = document.getElementById("quickSrChips");
+        const resArr = analysis.resistances || [];
+        const supArr = analysis.supports || [];
+
+        const resRows = resArr.map(r =>
           `<div class="level-row res"><span style="color:#f87171">مقاومة (${r.touches} لمسات)</span><span>${r.price}</span></div>`
         );
-        const supRows = (analysis.supports || []).map(s =>
+        const supRows = supArr.map(s =>
           `<div class="level-row sup"><span style="color:#34d399">دعم (${s.touches} لمسات)</span><span>${s.price}</span></div>`
         );
         const allSr = [...resRows, ...supRows];
         srEl.innerHTML = allSr.length > 0
           ? allSr.join("")
           : `<div style="color:var(--text-muted);font-size:12px;">لا توجد مستويات دعم أو مقاومة واضحة حالياً.</div>`;
+
+        const quickRes = resArr.map(r => `<span class="chip res">مقاومة: <b>${r.price}</b></span>`);
+        const quickSup = supArr.map(s => `<span class="chip sup">دعم: <b>${s.price}</b></span>`);
+        const allQuickSr = [...quickRes, ...quickSup];
+        quickSrEl.innerHTML = allQuickSr.length > 0
+          ? allQuickSr.join("")
+          : `<span class="chip">لا توجد مستويات قريبة</span>`;
 
         const fibList = document.getElementById("fibLevelsList");
         const fibEntries = Object.entries(analysis.fib || {});
@@ -1158,8 +1293,8 @@
           }
           signalReason.textContent = a.reason;
 
-          renderMarketTab(a);
-          drawChart();
+          renderMarketTabAndFooter(a);
+          if (!toggles.tv) drawChart();
         } catch (_) {
           signalBox.textContent = "⚠️ خطأ اتصال";
           signalReason.textContent = "تعذر الاتصال بالسيرفر، تأكد من الإنترنت وأعد المحاولة.";
@@ -1167,7 +1302,7 @@
       }
 
       function drawChart() {
-        if (!lastChartData || !lastChartData.candles) return;
+        if (!lastChartData || !lastChartData.candles || toggles.tv) return;
         const canvas = document.getElementById("candleCanvas");
         const rect = canvas.parentElement.getBoundingClientRect();
         canvas.width = rect.width;
@@ -1287,30 +1422,56 @@
         });
       }
 
-      window.addEventListener("resize", drawChart);
+      window.addEventListener("resize", () => {
+        if (!toggles.tv) drawChart();
+      });
 
       async function runManualScan() {
+        if (isManualScanning) return;
+        isManualScanning = true;
+        const scanBtn = document.getElementById("scanBtn");
         const box = document.getElementById("scanResults");
-        box.innerHTML = `<div style="color:var(--gold);text-align:center;">🔍 جارٍ مسح 19/19 زوجاً (${currentTimeframe})...</div>`;
+        scanBtn.disabled = true;
+        scanBtn.textContent = "⏳ جارٍ المسح...";
+        box.innerHTML = `<div style="color:var(--gold);text-align:center;">🔍 جارٍ مسح 19/19 زوجاً على فريم ${currentTimeframe}... قد يستغرق 5–12 ثانية.</div>`;
+        box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+        const controller = new AbortController();
+        const timerId = setTimeout(() => controller.abort(), 45000);
+
         try {
           const url = `/api/scan?mode=manual&timeframe=${encodeURIComponent(currentTimeframe)}&strategy=${encodeURIComponent(currentStrategy)}`;
-          const resp = await fetch(url);
+          const resp = await fetch(url, { signal: controller.signal });
+          clearTimeout(timerId);
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
           const data = await resp.json();
           renderScanResults(data, false);
-        } catch (_) {
-          box.innerHTML = `<div style="color:var(--red);text-align:center;">⚠️ تعذر إتمام المسح حالياً.</div>`;
+        } catch (err) {
+          clearTimeout(timerId);
+          const msg = err && err.name === "AbortError"
+            ? "⏳ انتهت مهلة المسح (45 ثانية) — أعد المحاولة بعد ثوانٍ."
+            : "⚠️ تعذر إتمام المسح حالياً. تأكد من اتصالك بالسيرفر.";
+          box.innerHTML = `<div style="color:var(--red);text-align:center;">${msg}</div>`;
+        } finally {
+          isManualScanning = false;
+          scanBtn.disabled = false;
+          scanBtn.textContent = "🔍 مسح 19/19 زوجاً";
         }
       }
 
       function renderScanResults(data, isAuto = false) {
         const box = document.getElementById("scanResults");
         if (!data.ok) {
-          box.innerHTML = `<div style="color:var(--red);text-align:center;">${data.error || "خطأ في المسح"}</div>`;
+          box.innerHTML = `<div style="color:var(--red);text-align:center;line-height:1.5;">${data.error || "خطأ في المسح"}</div>`;
           return;
         }
         const nowTime = new Date().toLocaleTimeString("en-GB", { hour12: false });
         const modeBadge = isAuto ? `رادار تلقائي — آخر فحص: <b>${nowTime}</b>` : `فحص يدوي — <b>${nowTime}</b>`;
-        let html = `<div style="color:var(--text-muted);margin-bottom:8px;line-height:1.5;">${modeBadge}<br>تم فحص <b>${data.scanned}/${data.total}</b> زوجاً</div>`;
+        let warnHtml = "";
+        if (data.rate_limited && data.scanned < data.total) {
+          warnHtml = `<div style="color:var(--gold);font-size:11px;margin-bottom:6px;">⚠️ وصلت بعض المفاتيح للحد المؤقت (24 طلب/دقيقة) — تم فحص ${data.scanned} من ${data.total}.</div>`;
+        }
+        let html = `<div style="color:var(--text-muted);margin-bottom:8px;line-height:1.5;">${modeBadge}<br>تم فحص <b>${data.scanned}/${data.total}</b> زوجاً</div>${warnHtml}`;
         if (data.confirmed && data.confirmed.length > 0) {
           html += `<div style="color:var(--green);font-weight:700;margin-bottom:5px;">🎯 فرص مؤكدة الآن:</div>`;
           data.confirmed.forEach(c => {
@@ -1329,6 +1490,7 @@
             pairSelect.value = currentSymbol;
             updateHeaderTitles();
             connectFinnhub(currentSymbol);
+            if (toggles.tv) loadTradingView();
             analyzeCurrentPair();
           });
         });
@@ -1337,6 +1499,9 @@
       document.getElementById("analyzeBtn").addEventListener("click", () => analyzeCurrentPair(false));
       document.getElementById("scanBtn").addEventListener("click", runManualScan);
 
+      // ==========================================
+      // وحدة إدارة رأس المال (الربح التراكمي والعادي + هدف 3 صفقات)
+      // ==========================================
       const CAP_STORAGE_KEY = "m15_sniper_cap_state_v1";
       let capState = {
         mode: "compound",
@@ -1511,6 +1676,9 @@
       syncInputsFromState();
       renderCapitalUI();
 
+      // ==========================================
+      // وحدة الرادار التلقائي المحمي (6 ساعات)
+      // ==========================================
       const apBtn = document.getElementById("ap-toggle-btn");
       const apStateText = document.getElementById("ap-state-text");
       const apTimerEl = document.getElementById("ap-timer");
@@ -1591,6 +1759,7 @@
             pairSelect.value = currentSymbol;
             updateHeaderTitles();
             connectFinnhub(currentSymbol);
+            if (toggles.tv) loadTradingView();
             analyzeCurrentPair(true);
 
             const items = data.confirmed.map(c =>
@@ -1676,6 +1845,7 @@
         })
         .catch(() => {});
 
+      loadTradingView();
       analyzeCurrentPair();
     })();
   </script>
