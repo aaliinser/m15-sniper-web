@@ -62,7 +62,7 @@ def get_http_session():
         s = requests.Session()
         adapter = HTTPAdapter(pool_connections=10, pool_maxsize=10)
         s.mount("https://", adapter)
-        s.headers.update({"User-Agent": "M15-Sniper-PRO/9.0-FullSuite"})
+        s.headers.update({"User-Agent": "M15-Sniper-PRO/9.1-LightTune"})
         thread_local.session = s
     return thread_local.session
 
@@ -87,7 +87,8 @@ TIMEFRAME_SECONDS = {
     "1H": 3600
 }
 
-CALM_HOURS_V1 = {22, 23, 0, 1, 2, 3, 4, 5, 6, 7, 8}
+# تخفيف خفيف ومدروس للساعات وعتبات المؤشرات
+CALM_HOURS_V1 = {22, 23, 0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14}
 ALLOWED_HOURS_S3 = {22, 23, 0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14}
 
 def normalize_symbol(raw_sym):
@@ -408,51 +409,51 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe):
         return "WAIT", "[v1 A+] بانتظار إغلاق شمعة A+ خارج BB(15,2.0) مع توافق EMA 200", 0
 
     # ==========================================
-    # Strategy 2: V1_Original (فريم 15M -> انتهاء 30د)
+    # Strategy 2: V1_Original (تخفيف خفيف: RSI7 22/78 + ADX < 27 + ساعات 22-08 و 13-14 غزة | 15M -> 30د)
     # ==========================================
     if strategy_id == "2":
         if is_jpy:
             return "WAIT", "[V1_Original | انتهاء 30د] أزواج الين (JPY) مستبعدة في هذه الاستراتيجية.", 0
         if gaza_hour not in CALM_HOURS_V1:
-            return "WAIT", f"[V1_Original | انتهاء 30د] خارج ساعات الهدوء (الساعة الآن {gaza_hour:02d} بتوقيت غزة — المسموح 22:00–08:59).", 0
-        if adx >= 25.0:
-            return "WAIT", f"[V1_Original | انتهاء 30د] السوق ترندي (ADX={adx:.1f} >= 25).", 0
+            return "WAIT", f"[V1_Original | انتهاء 30د] خارج الساعات المسموحة (الساعة الآن {gaza_hour:02d} غزة — المسموح 22–08 و 13–14).", 0
+        if adx >= 27.0:
+            return "WAIT", f"[V1_Original | انتهاء 30د] السوق ترندي (ADX={adx:.1f} >= 27).", 0
 
-        if close_p < open_p and close_p < bb20_l and r7 < 20.0:
-            return "CALL", f"[V1_Original | انتهاء 30د] شمعة هابطة تحت BB(20,2.0) + RSI7={r7:.1f} + ADX={adx:.1f}", 63
-        if close_p > open_p and close_p > bb20_u and r7 > 80.0:
-            return "PUT", f"[V1_Original | انتهاء 30د] شمعة صاعدة فوق BB(20,2.0) + RSI7={r7:.1f} + ADX={adx:.1f}", 63
+        if close_p < open_p and close_p < bb20_l and r7 < 22.0:
+            return "CALL", f"[V1_Original | انتهاء 30د] شمعة هابطة تحت BB(20,2.0) + RSI7={r7:.1f} + ADX={adx:.1f}", 62
+        if close_p > open_p and close_p > bb20_u and r7 > 78.0:
+            return "PUT", f"[V1_Original | انتهاء 30د] شمعة صاعدة فوق BB(20,2.0) + RSI7={r7:.1f} + ADX={adx:.1f}", 62
         return "WAIT", f"[V1_Original | انتهاء 30د] مراقبة BB(20,2.0) + RSI7 ({r7:.1f}) | ADX={adx:.1f}", 0
 
     # ==========================================
-    # Strategy 3: S3_Calm_Plus_Day (فريم 15M -> انتهاء 30د)
+    # Strategy 3: S3_Calm_Plus_Day (تخفيف خفيف: RSI14 30/70 + ADX < 27 | 15M -> 30د)
     # ==========================================
     if strategy_id == "3":
         if is_jpy:
             return "WAIT", "[S3_Calm_Plus_Day | انتهاء 30د] أزواج الين (JPY) مستبعدة في هذه الاستراتيجية.", 0
         if gaza_hour not in ALLOWED_HOURS_S3:
             return "WAIT", f"[S3_Calm_Plus_Day | انتهاء 30د] خارج الساعات المسموحة (الساعة الآن {gaza_hour:02d} — المسموح 22–08 و 13–14 غزة).", 0
-        if adx >= 25.0:
-            return "WAIT", f"[S3_Calm_Plus_Day | انتهاء 30د] السوق ترندي (ADX={adx:.1f} >= 25).", 0
+        if adx >= 27.0:
+            return "WAIT", f"[S3_Calm_Plus_Day | انتهاء 30د] السوق ترندي (ADX={adx:.1f} >= 27).", 0
 
-        if r14 <= 28.0 and close_p <= bb15_l:
-            return "CALL", f"[S3_Calm_Plus_Day | انتهاء 30د] تشبع RSI14={r14:.1f} وإغلاق <= BB(15,2.0) | ADX={adx:.1f}", 62
-        if r14 >= 72.0 and close_p >= bb15_u:
-            return "PUT", f"[S3_Calm_Plus_Day | انتهاء 30د] تشبع RSI14={r14:.1f} وإغلاق >= BB(15,2.0) | ADX={adx:.1f}", 62
+        if r14 <= 30.0 and close_p <= bb15_l:
+            return "CALL", f"[S3_Calm_Plus_Day | انتهاء 30د] تشبع RSI14={r14:.1f} وإغلاق <= BB(15,2.0) | ADX={adx:.1f}", 61
+        if r14 >= 70.0 and close_p >= bb15_u:
+            return "PUT", f"[S3_Calm_Plus_Day | انتهاء 30د] تشبع RSI14={r14:.1f} وإغلاق >= BB(15,2.0) | ADX={adx:.1f}", 61
         return "WAIT", f"[S3_Calm_Plus_Day | انتهاء 30د] مراقبة RSI14 ({r14:.1f}) مع BB(15,2.0) | ADX={adx:.1f}", 0
 
     # ==========================================
-    # Strategy 4: F4_Z2.5_R14_25 (فريم 5M -> انتهاء 5د)
+    # Strategy 4: F4_Z2.5_R14_25 (تخفيف خفيف: Z-Score ±2.25 + RSI14 25/75 + ADX < 25 | 5M -> 5د)
     # ==========================================
     if strategy_id == "4":
         if adx >= 25.0:
-            return "WAIT", f"[F4_Z2.5_R14_25 | فريم 5M / انتهاء 5د] السوق ترندي (ADX={adx:.1f} >= 25).", 0
+            return "WAIT", f"[F4_Z2.25_R14_25 | فريم 5M / انتهاء 5د] السوق ترندي (ADX={adx:.1f} >= 25).", 0
 
-        if close_p < open_p and z20 < -2.5 and r14 < 25.0:
-            return "CALL", f"[F4_Z2.5_R14_25 | انتهاء 5د] انحراف Z={z20:.2f} + RSI14={r14:.1f} + ADX={adx:.1f}", 61
-        if close_p > open_p and z20 > 2.5 and r14 > 75.0:
-            return "PUT", f"[F4_Z2.5_R14_25 | انتهاء 5د] انحراف Z={z20:.2f} + RSI14={r14:.1f} + ADX={adx:.1f}", 61
-        return "WAIT", f"[F4_Z2.5_R14_25 | انتهاء 5د] مراقبة Z-Score ({z20:.2f}) + RSI14 ({r14:.1f}) | ADX={adx:.1f}", 0
+        if close_p < open_p and z20 < -2.25 and r14 < 25.0:
+            return "CALL", f"[F4_Z2.25_R14_25 | انتهاء 5د] انحراف Z={z20:.2f} + RSI14={r14:.1f} + ADX={adx:.1f}", 61
+        if close_p > open_p and z20 > 2.25 and r14 > 75.0:
+            return "PUT", f"[F4_Z2.25_R14_25 | انتهاء 5د] انحراف Z={z20:.2f} + RSI14={r14:.1f} + ADX={adx:.1f}", 61
+        return "WAIT", f"[F4_Z2.25_R14_25 | انتهاء 5د] مراقبة Z-Score ({z20:.2f}) + RSI14 ({r14:.1f}) | ADX={adx:.1f}", 0
 
     # ==========================================
     # Strategy 5: H1 Stochastic Extreme Reversal (فريم 1H)
@@ -527,7 +528,6 @@ def evaluate_strategy(closed_df, live_price, symbol, strategy_id, timeframe="15M
     c = closed_df.iloc[-1]
 
     if strategy_id == "0":
-        # الفحص الشامل الذكي: يختار تلقائياً الاستراتيجيات المطابقة للفريم الحالي
         if tf == "5M":
             candidate_ids = ["4"]
         elif tf == "1H":
