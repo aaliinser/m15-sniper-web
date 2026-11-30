@@ -658,8 +658,8 @@
         <div class="form-group">
           <label for="strategySelect">الاستراتيجية المعتمدة</label>
           <select id="strategySelect">
-            <option value="0">0. فحص شامل ذكي (حسب الفريم المختار)</option>
-            <option value="1" selected>1. v1 A+ الأساسية (15M ← انتهاء 15د)</option>
+            <option value="0" selected>0. الفحص الشامل لكل الاستراتيجيات (تلقائي)</option>
+            <option value="1">1. v1 A+ الأساسية (15M ← انتهاء 15د)</option>
             <option value="2">2. V1_Original (15M ← انتهاء 30د | بدون JPY)</option>
             <option value="3">3. S3_Calm_Plus_Day (15M ← انتهاء 30د | بدون JPY)</option>
             <option value="4">4. F4_Z2.5_R14_25 (5M ← انتهاء 5د)</option>
@@ -855,12 +855,12 @@
       const PAIRS_14 = [
         "AUD/JPY", "CAD/JPY", "AUD/CAD", "GBP/AUD", "GBP/NZD",
         "USD/CAD", "EUR/JPY", "CHF/JPY", "EUR/GBP", "GBP/JPY",
-        "EUR/AUD", "EUR/NZD", "EUR/USD", "GBP/CAD", "USD/JPY",
+        "EUR/AUD", "EUR/NZD", "EUR/USD", "GBP/CAD"
       ];
 
       let currentSymbol = "AUD/JPY";
       let currentTimeframe = "15M";
-      let currentStrategy = "1";
+      let currentStrategy = "0";
       let lastChartData = null;
       let finnhubSocket = null;
       let finnhubKey = "";
@@ -875,6 +875,9 @@
         opt.textContent = p;
         pairSelect.appendChild(opt);
       });
+
+      const strategySelect = document.getElementById("strategySelect");
+      strategySelect.value = "0";
 
       document.querySelectorAll(".tab-btn").forEach(btn => {
         btn.addEventListener("click", () => {
@@ -904,7 +907,7 @@
         analyzeCurrentPair();
       });
 
-      document.getElementById("strategySelect").addEventListener("change", (e) => {
+      strategySelect.addEventListener("change", (e) => {
         currentStrategy = e.target.value;
         if (currentStrategy === "4" && currentTimeframe !== "5M") {
           setTimeframeUI("5M");
@@ -1337,7 +1340,6 @@
         const totalNet = capState.currentBalance - capState.initialCapital;
         const totalPct = capState.initialCapital > 0 ? (totalNet / capState.initialCapital) * 100 : 0;
 
-        // حساب هدف ربح اليوم (3 صفقات متتالية من بداية الجلسة)
         let simBal = capState.sessionStart;
         let dailyTargetProfit = 0;
         for (let i = 0; i < 3; i++) {
