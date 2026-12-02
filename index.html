@@ -2272,8 +2272,8 @@
         const elapsedInBucketSec = (nowMs % stepMs) / 1000;
         const candleKey = getCurrentCandleBucketKey(currentTimeframe, nowMs);
 
-        // نافذة دخول دقيقة: من الثانية 6 (بعد نشر Twelve Data للإغلاق) وحتى الثانية 45 فقط لمنع الدخول المتأخر
-        if (elapsedInBucketSec >= 6 && elapsedInBucketSec <= 45 && lastScannedCandleKey !== candleKey) {
+        // نافذة دخول دقيقة: من الثانية 3 (04:57 على فريم 5M) وحتى الثانية 45 فقط لمنع الدخول المتأخر
+        if (elapsedInBucketSec >= 3 && elapsedInBucketSec <= 45 && lastScannedCandleKey !== candleKey) {
           lastScannedCandleKey = candleKey;
           runAutoScan();
         }
