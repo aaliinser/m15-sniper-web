@@ -46,6 +46,7 @@ key_lock = threading.Lock()
 cache_lock = threading.Lock()
 autopilot_lock = threading.Lock()
 cooldown_lock = threading.Lock()
+signal_memory_lock = threading.Lock()
 
 current_key_index = 0
 key_cooldowns = {i: 0.0 for i in range(len(TWELVE_DATA_KEYS))}
@@ -53,6 +54,9 @@ key_cooldowns = {i: 0.0 for i in range(len(TWELVE_DATA_KEYS))}
 # تجميد الزوج 15 دقيقة بعد الإشارة في الوضع الدفاعي v5.3 (لكل زوج وفريم، مع السماح بإعادة قراءة نفس الشمعة)
 PAIR_SIGNAL_COOLDOWN = {}
 PAIR_COOLDOWN_SECONDS = 900
+
+# ذاكرة آخر إشارة لكل زوج وفريم لاكتشاف الانقلاب السعري (Momentum Flip) ومنع التذبذب العشوائي
+LAST_SIGNAL_MEMORY = {}
 
 AUTO_PILOT_DURATION_SECONDS = 6 * 3600
 AUTO_PILOT_STATE = {
@@ -368,7 +372,7 @@ def calculate_indicators(closed_df):
     indicator_cols = [
         "bb_mid", "bb_upper", "bb_lower", "bb_upper_23", "bb_lower_23",
         "bb20_mid", "bb20_upper", "bb20_lower", "zscore20",
-        "ema200", "rsi", "rsi7", "atr", "adx", "stoch_k", "stoch_d"
+        "ema200", "rsi", "rsi7", "atr", "adx", "pdi", "mdi", "stoch_k", "stoch_d"
     ]
     if len(df) == 0:
         for col in indicator_cols:
@@ -430,6 +434,8 @@ def calculate_indicators(closed_df):
     atr_safe = atr14.replace(0.0, np.nan)
     pdi = 100.0 * pd.Series(pdm, index=df.index).ewm(alpha=1.0 / 14.0, min_periods=14, adjust=False).mean() / atr_safe
     mdi = 100.0 * pd.Series(mdm, index=df.index).ewm(alpha=1.0 / 14.0, min_periods=14, adjust=False).mean() / atr_safe
+    df["pdi"] = pdi
+    df["mdi"] = mdi
     dx = 100.0 * (pdi - mdi).abs() / (pdi + mdi).replace(0.0, np.nan)
     df["adx"] = dx.ewm(alpha=1.0 / 14.0, min_periods=14, adjust=False).mean()
 
@@ -682,6 +688,161 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
 
     return "WAIT", "استراتيجية غير معروفة.", 0
 
+def _record_signal_memory(symbol, tf, candle_ts, signal, price, is_reversal=False, cached_tuple=None):
+    key = (symbol, tf)
+    with signal_memory_lock:
+        existing = LAST_SIGNAL_MEMORY.get(key)
+        # لا تستبدل إشارة انقلاب مسجّلة على نفس الشمعة بإعادة القراءة
+        if existing is not None and existing.get("candle_ts") == candle_ts and existing.get("is_reversal"):
+            return
+        LAST_SIGNAL_MEMORY[key] = {
+            "signal": signal,
+            "candle_ts": int(candle_ts),
+            "price": float(price),
+            "is_reversal": bool(is_reversal),
+            "cached_tuple": cached_tuple,
+            "recorded_at": time.time()
+        }
+
+def evaluate_momentum_reversal(closed_df, symbol, timeframe, now_dt=None):
+    """
+    كشف الانقلاب السعري القوي (Momentum Flip):
+    - إذا فشلت إشارة بيع (PUT) أو منطقة تشبع بيعي، وانطلق السعر صعوداً بشمعة زخم قوية مؤكدة -> إشارة شراء (CALL).
+    - وإذا فشلت إشارة شراء (CALL) أو منطقة تشبع شرائي، وهبط السعر بقوة مؤكدة -> إشارة بيع (PUT).
+    - يشمل حماية ضد مطاردة القمم/القيعان (RSI 55..78 للصعود و 22..45 للهبوط، وجسم الشمعة 0.8..2.8 ATR) ومنع التذبذب العكسي.
+    Returns (signal, reason, confidence, strategy_name).
+    """
+    if len(closed_df) < 4:
+        return "WAIT", "", 0, ""
+
+    hours_ok, _, _ = check_trading_hours(now_dt)
+    if not hours_ok:
+        return "WAIT", "", 0, ""
+
+    tf = normalize_timeframe(timeframe)
+    tf_sec = TIMEFRAME_SECONDS[tf]
+    exp_lbl = get_expiry_label("1", tf)
+
+    c = closed_df.iloc[-1]
+    prev1 = closed_df.iloc[-2]
+    prev2 = closed_df.iloc[-3]
+    candle_open_ts = int(c["open_ts"]) if "open_ts" in c and not pd.isna(c["open_ts"]) else 0
+
+    req_cols = ["open", "high", "low", "close", "bb_mid", "bb_upper", "bb_lower", "ema200", "rsi", "atr", "adx", "pdi", "mdi", "zscore20"]
+    if any((col not in c) or pd.isna(c[col]) or not math.isfinite(float(c[col])) for col in req_cols):
+        return "WAIT", "", 0, ""
+
+    key = (symbol, tf)
+    with signal_memory_lock:
+        mem = LAST_SIGNAL_MEMORY.get(key)
+
+    # إعادة نفس النتيجة إذا أُعيد تحليل نفس الشمعة (مثلاً بعد المسح مباشرة في /api/analyze)
+    if mem is not None and mem.get("candle_ts") == candle_open_ts and mem.get("is_reversal") and mem.get("cached_tuple"):
+        return mem["cached_tuple"]
+
+    # منع التذبذب العشوائي: لا تطلق انقلاباً معاكساً مباشرة خلال شمعتين من انقلاب سابق
+    if mem is not None and mem.get("is_reversal") and 0 < (candle_open_ts - mem.get("candle_ts", 0)) <= 2 * tf_sec:
+        return "WAIT", "", 0, ""
+
+    open_p = safe_float(c["open"])
+    high_p = safe_float(c["high"])
+    low_p = safe_float(c["low"])
+    close_p = safe_float(c["close"])
+    bb_mid = safe_float(c["bb_mid"], close_p)
+    ema200 = safe_float(c["ema200"], close_p)
+    r14 = safe_float(c["rsi"], 50.0)
+    atr = safe_float(c["atr"], 0.0)
+    adx = safe_float(c["adx"], 0.0)
+    pdi = safe_float(c["pdi"], 0.0)
+    mdi = safe_float(c["mdi"], 0.0)
+
+    candle_range = high_p - low_p
+    body = abs(close_p - open_p)
+    if candle_range <= 0.0 or atr <= 0.0:
+        return "WAIT", "", 0, ""
+
+    body_ratio = body / candle_range
+    strong_body = (body_ratio >= 0.55) and (0.8 * atr <= body <= 2.8 * atr)
+    if not strong_body or adx < 22.0:
+        return "WAIT", "", 0, ""
+
+    prev1_high = safe_float(prev1["high"], close_p)
+    prev2_high = safe_float(prev2["high"], close_p)
+    prev1_low = safe_float(prev1["low"], close_p)
+    prev2_low = safe_float(prev2["low"], close_p)
+
+    # 1) فحص الانقلاب الصاعد (CALL)
+    if close_p > open_p and close_p > prev1_high and close_p > bb_mid and close_p > ema200 and pdi > mdi and (55.0 <= r14 <= 78.0):
+        after_recorded_put = (
+            mem is not None
+            and mem.get("signal") == "PUT"
+            and not mem.get("is_reversal")
+            and (tf_sec <= (candle_open_ts - mem.get("candle_ts", 0)) <= 3 * tf_sec)
+            and close_p > safe_float(mem.get("price"), close_p)
+        )
+        failed_sell_zone = False
+        if not after_recorded_put and close_p > max(prev1_high, prev2_high):
+            for p_row in (prev1, prev2):
+                p_close = safe_float(p_row["close"], 0.0)
+                p_bbu = safe_float(p_row["bb_upper"], float("inf"))
+                p_z = safe_float(p_row["zscore20"], 0.0)
+                p_r = safe_float(p_row["rsi"], 50.0)
+                if p_close >= p_bbu or p_z >= 1.85 or p_r >= 68.0:
+                    failed_sell_zone = True
+                    break
+
+        if after_recorded_put or failed_sell_zone:
+            conf = 64
+            if adx >= 28.0:
+                conf += 4
+            if body >= 1.2 * atr:
+                conf += 3
+            if after_recorded_put:
+                conf += 3
+            conf = min(76, conf)
+            strat_name = "🔄 انقلاب سعري صاعد (بعد إشارة بيع)" if after_recorded_put else "🔄 انقلاب سعري صاعد (زخم شرائي قوي)"
+            reason = f"[{strat_name} | انتهاء {exp_lbl}] اختراق صاعد قوي فوق EMA200 وBB Mid (RSI={r14:.1f}, ADX={adx:.1f}, +DI>{mdi:.1f})"
+            res_tuple = ("CALL", reason, conf, strat_name)
+            _record_signal_memory(symbol, tf, candle_open_ts, "CALL", close_p, is_reversal=True, cached_tuple=res_tuple)
+            return res_tuple
+
+    # 2) فحص الانقلاب الهابط (PUT)
+    if close_p < open_p and close_p < prev1_low and close_p < bb_mid and close_p < ema200 and mdi > pdi and (22.0 <= r14 <= 45.0):
+        after_recorded_call = (
+            mem is not None
+            and mem.get("signal") == "CALL"
+            and not mem.get("is_reversal")
+            and (tf_sec <= (candle_open_ts - mem.get("candle_ts", 0)) <= 3 * tf_sec)
+            and close_p < safe_float(mem.get("price"), close_p)
+        )
+        failed_buy_zone = False
+        if not after_recorded_call and close_p < min(prev1_low, prev2_low):
+            for p_row in (prev1, prev2):
+                p_close = safe_float(p_row["close"], 0.0)
+                p_bbl = safe_float(p_row["bb_lower"], float("-inf"))
+                p_z = safe_float(p_row["zscore20"], 0.0)
+                p_r = safe_float(p_row["rsi"], 50.0)
+                if p_close <= p_bbl or p_z <= -1.85 or p_r <= 32.0:
+                    failed_buy_zone = True
+                    break
+
+        if after_recorded_call or failed_buy_zone:
+            conf = 64
+            if adx >= 28.0:
+                conf += 4
+            if body >= 1.2 * atr:
+                conf += 3
+            if after_recorded_call:
+                conf += 3
+            conf = min(76, conf)
+            strat_name = "🔄 انقلاب سعري هابط (بعد إشارة شراء)" if after_recorded_call else "🔄 انقلاب سعري هابط (زخم بيعي قوي)"
+            reason = f"[{strat_name} | انتهاء {exp_lbl}] كسر هابط قوي تحت EMA200 وBB Mid (RSI={r14:.1f}, ADX={adx:.1f}, -DI>{pdi:.1f})"
+            res_tuple = ("PUT", reason, conf, strat_name)
+            _record_signal_memory(symbol, tf, candle_open_ts, "PUT", close_p, is_reversal=True, cached_tuple=res_tuple)
+            return res_tuple
+
+    return "WAIT", "", 0, ""
+
 def get_bb_columns_for_strategy(strategy_id):
     if strategy_id in ("2", "4"):
         return "bb20_upper", "bb20_lower"
@@ -802,7 +963,7 @@ def evaluate_strategy(closed_df, live_price, symbol, strategy_id, timeframe="5M"
         snap_id = strategy_id
     elif strategy_id == "0":
         if tf == "5M":
-            candidate_ids = ["4", "1"]
+            candidate_ids = ["4", "1", "2", "3"]
         elif tf == "1H":
             candidate_ids = ["5", "1"]
         elif tf == "15M":
@@ -814,25 +975,54 @@ def evaluate_strategy(closed_df, live_price, symbol, strategy_id, timeframe="5M"
         reason = f"[فحص شامل - {tf}] لا توجد إشارة مطابقة حالياً ضمن استراتيجيات هذا الفريم."
         confidence = 0
         matched_id = candidate_ids[0]
+        matched_hits = []
 
         for sid in candidate_ids:
             sig, rsn, conf = evaluate_single_strategy(closed_df, symbol, sid, tf, now_dt=now_dt)
-            if sig in ("CALL", "PUT") and conf > confidence:
-                signal, reason, confidence, matched_id = sig, rsn, conf, sid
+            if sig in ("CALL", "PUT"):
+                matched_hits.append((sid, sig, rsn, conf))
+                if conf > confidence:
+                    signal, reason, confidence, matched_id = sig, rsn, conf, sid
 
-        bb_u_col, bb_l_col = get_bb_columns_for_strategy(matched_id)
+        candle_open_ts = int(c["open_ts"]) if "open_ts" in c and not pd.isna(c["open_ts"]) else 0
+        close_now = safe_float(c["close"], live_price)
+
         if signal in ("CALL", "PUT"):
-            signal_strat_name = STRATEGY_META[matched_id]["name"]
+            bb_u_col, bb_l_col = get_bb_columns_for_strategy(matched_id)
+            same_dir_ids = [sid for sid, sig, _, _ in matched_hits if sig == signal]
+            if len(same_dir_ids) > 1:
+                signal_strat_name = "توافق: " + " + ".join(STRATEGY_META[s]["name"] for s in same_dir_ids)
+                confidence = min(82, confidence + 3)
+            else:
+                signal_strat_name = STRATEGY_META[matched_id]["name"]
             snap_id = matched_id
+            _record_signal_memory(symbol, tf, candle_open_ts, signal, close_now, is_reversal=False)
         else:
-            signal_strat_name = f"0. الفحص الشامل ({' + '.join(STRATEGY_META[s]['name'] for s in candidate_ids)})"
-            snap_id = "0"
+            # فحص الانقلاب السعري القوي على فريمي 5M و 15M عندما لا تطابق استراتيجيات الارتداد
+            rev_sig, rev_rsn, rev_conf, rev_name = ("WAIT", "", 0, "")
+            if tf in ("5M", "15M"):
+                rev_sig, rev_rsn, rev_conf, rev_name = evaluate_momentum_reversal(closed_df, symbol, tf, now_dt=now_dt)
+
+            if rev_sig in ("CALL", "PUT"):
+                signal, reason, confidence = rev_sig, rev_rsn, rev_conf
+                matched_id = "1"
+                signal_strat_name = rev_name
+                bb_u_col, bb_l_col = get_bb_columns_for_strategy("1")
+                snap_id = "1"
+            else:
+                bb_u_col, bb_l_col = get_bb_columns_for_strategy(matched_id)
+                signal_strat_name = f"0. الفحص الشامل ({' + '.join(STRATEGY_META[s]['name'] for s in candidate_ids)})"
+                snap_id = "0"
     else:
+        candle_open_ts = int(c["open_ts"]) if "open_ts" in c and not pd.isna(c["open_ts"]) else 0
+        close_now = safe_float(c["close"], live_price)
         signal, reason, confidence = evaluate_single_strategy(closed_df, symbol, strategy_id, tf, now_dt=now_dt)
         matched_id = strategy_id
         signal_strat_name = STRATEGY_META[strategy_id]["name"]
         bb_u_col, bb_l_col = get_bb_columns_for_strategy(strategy_id)
         snap_id = strategy_id
+        if signal in ("CALL", "PUT"):
+            _record_signal_memory(symbol, tf, candle_open_ts, signal, close_now, is_reversal=False)
 
     resistances, supports, fib_levels = detect_sr_and_fib(closed_df, symbol, strategy_id=matched_id, timeframe=tf)
     strat_ind = build_strategy_indicators_snapshot(c, snap_id, tf, decimals)
