@@ -85,6 +85,11 @@
       color: #a7f3d0;
     }
 
+    .session-pill.closed-hours {
+      border-color: rgba(245, 158, 11, 0.55);
+      color: #fcd34d;
+    }
+
     .session-dot {
       width: 7px;
       height: 7px;
@@ -95,6 +100,10 @@
     .session-pill.open .session-dot {
       background: var(--green);
       box-shadow: 0 0 6px var(--green);
+    }
+
+    .session-pill.closed-hours .session-dot {
+      background: var(--gold);
     }
 
     .clock-box {
@@ -301,6 +310,27 @@
       color: #38bdf8;
     }
 
+    /* شارة مصدر الاستراتيجية داخل بطاقة الإشارة */
+    .signal-strategy-badge {
+      display: inline-block;
+      width: 100%;
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 800;
+      margin-bottom: 8px;
+      background: rgba(59, 130, 246, 0.14);
+      border: 1px solid rgba(59, 130, 246, 0.45);
+      color: #93c5fd;
+      line-height: 1.4;
+    }
+
+    .signal-strategy-badge.active-signal {
+      background: rgba(245, 158, 11, 0.18);
+      border-color: var(--gold);
+      color: #fde68a;
+    }
+
     .signal-box {
       padding: 12px;
       border-radius: 10px;
@@ -341,14 +371,31 @@
 
     .scan-item {
       display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 7px 8px;
+      flex-direction: column;
+      gap: 4px;
+      padding: 8px 9px;
       border-radius: 7px;
       background: var(--bg-card);
       margin-bottom: 6px;
       cursor: pointer;
       border: 1px solid transparent;
+    }
+
+    .scan-item-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      width: 100%;
+    }
+
+    .scan-item-strat {
+      font-size: 11px;
+      color: #fde68a;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      border-radius: 5px;
+      padding: 2px 7px;
+      width: fit-content;
     }
 
     .scan-item:hover { border-color: var(--gold); }
@@ -689,9 +736,10 @@
       padding: 12px 16px;
       color: #f8fafc;
       font-size: 13px;
-      max-width: 340px;
+      max-width: 370px;
       display: none;
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+      line-height: 1.5;
     }
   </style>
 </head>
@@ -702,6 +750,7 @@
       🎯 M15 SNIPER PRO <span class="badge">QUANT TERMINAL</span>
     </div>
     <div class="sessions-bar" id="sessionsBar">
+      <div class="session-pill" id="tradingHoursPill"><span class="session-dot"></span> ساعات البوت: 10 ص – 10 م</div>
       <div class="session-pill" id="sess-sydney"><span class="session-dot"></span> سيدني</div>
       <div class="session-pill" id="sess-tokyo"><span class="session-dot"></span> طوكيو</div>
       <div class="session-pill" id="sess-london"><span class="session-dot"></span> لندن</div>
@@ -732,15 +781,15 @@
         </div>
 
         <div class="form-group">
-          <label for="strategySelect">الاستراتيجية المعتمدة</label>
+          <label for="strategySelect">الاستراتيجية المعتمدة (تعمل 10:00 ص – 10:00 م غزة)</label>
           <select id="strategySelect">
             <option value="0" selected>0. الفحص الشامل لكل الاستراتيجيات (تلقائي)</option>
-            <option value="1">1. v1 A+ الأساسية (15M ← انتهاء 15د)</option>
+            <option value="1">1. v1 A+ الأساسية (BB 15,2.0 + EMA 200)</option>
             <option value="2">2. V1_Original (15M ← انتهاء 30د | بدون JPY)</option>
             <option value="3">3. S3_Calm_Plus_Day (15M ← انتهاء 30د | بدون JPY)</option>
-            <option value="4">4. F4_Z2.15_R14_30 (5M ← انتهاء 5د)</option>
+            <option value="4">4. F4_Z2.0_R14_32 (5M ← انتهاء 5د)</option>
             <option value="5">5. Stochastic Extreme (1H / 9,5)</option>
-            <option value="6">6. v5.3 الدفاعية (15M ← BB 2.3 + حظر ليلي)</option>
+            <option value="6">6. v5.3 الدفاعية (15M ← BB 2.3 + حماية)</option>
           </select>
         </div>
 
@@ -769,6 +818,7 @@
             <span>السعر اللحظي المباشر</span>
             <span class="live-price-val" id="livePriceVal">-----.--</span>
           </div>
+          <div class="signal-strategy-badge" id="signalStrategyBadge">🔎 الاستراتيجية: بانتظار الفحص...</div>
           <div class="signal-box" id="signalBox">بانتظار الفحص...</div>
           <div class="signal-reason" id="signalReason">اضغط على فحص الزوج الحالي أو مسح السوق للبدء.</div>
         </div>
@@ -938,7 +988,7 @@
   <div id="ap-radar-bar">
     <button id="ap-toggle-btn" type="button">🤖 الرادار التلقائي: متوقف</button>
     <div id="ap-status-box">
-      <span id="ap-state-text">إيقاف تلقائي بعد 6 ساعات</span>
+      <span id="ap-state-text">يعمل 10:00 ص – 10:00 م (6 ساعات)</span>
       <span id="ap-timer">00:00:00</span>
     </div>
   </div>
@@ -960,8 +1010,13 @@
       let lastChartData = null;
       let finnhubSocket = null;
       let finnhubKey = "";
+      let finnhubConnId = 0;
+      let finnhubReconnectTimer = null;
       let lastAutoScanStamp = "";
       let isManualScanning = false;
+      let analyzeReqSeq = 0;
+      let analyzeAbortController = null;
+      let sharedAudioCtx = null;
 
       const toggles = { ema: true, bb: true, fib: false, sr: true, tv: false };
 
@@ -971,6 +1026,16 @@
       let lwBbLowSeries = null;
       let lwEmaSeries = null;
       let lwPriceLines = [];
+      let lastFittedKey = "";
+
+      function escapeHtml(val) {
+        return String(val == null ? "" : val)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
 
       const pairSelect = document.getElementById("pairSelect");
       PAIRS_19.forEach(p => {
@@ -986,71 +1051,74 @@
       function initLightweightChart() {
         const container = document.getElementById("lwContainer");
         if (typeof LightweightCharts === "undefined") return false;
-        if (lwChart) {
-          lwChart.remove();
-          lwChart = null;
-        }
+        if (container.clientWidth <= 0 || container.clientHeight <= 0) return false;
         const dec = currentSymbol.includes("JPY") ? 3 : 5;
         const minMove = currentSymbol.includes("JPY") ? 0.001 : 0.00001;
 
-        lwChart = LightweightCharts.createChart(container, {
-          width: container.clientWidth,
-          height: container.clientHeight,
-          layout: {
-            background: { type: "solid", color: "#0b0f19" },
-            textColor: "#cbd5e1",
-            fontFamily: "Segoe UI, Tahoma, sans-serif"
-          },
-          grid: {
-            vertLines: { color: "rgba(30, 41, 59, 0.55)" },
-            horzLines: { color: "rgba(30, 41, 59, 0.55)" }
-          },
-          crosshair: {
-            mode: LightweightCharts.CrosshairMode.Normal
-          },
-          rightPriceScale: {
-            borderColor: "#1e293b",
-            scaleMargins: { top: 0.12, bottom: 0.12 }
-          },
-          timeScale: {
-            borderColor: "#1e293b",
-            timeVisible: true,
-            secondsVisible: false
-          }
-        });
+        if (!lwChart) {
+          lwChart = LightweightCharts.createChart(container, {
+            width: container.clientWidth,
+            height: container.clientHeight,
+            layout: {
+              background: { type: "solid", color: "#0b0f19" },
+              textColor: "#cbd5e1",
+              fontFamily: "Segoe UI, Tahoma, sans-serif"
+            },
+            grid: {
+              vertLines: { color: "rgba(30, 41, 59, 0.55)" },
+              horzLines: { color: "rgba(30, 41, 59, 0.55)" }
+            },
+            crosshair: {
+              mode: LightweightCharts.CrosshairMode.Normal
+            },
+            rightPriceScale: {
+              borderColor: "#1e293b",
+              scaleMargins: { top: 0.12, bottom: 0.12 }
+            },
+            timeScale: {
+              borderColor: "#1e293b",
+              timeVisible: true,
+              secondsVisible: false
+            }
+          });
 
-        lwCandleSeries = lwChart.addCandlestickSeries({
-          upColor: "#10b981",
-          downColor: "#ef4444",
-          borderUpColor: "#10b981",
-          borderDownColor: "#ef4444",
-          wickUpColor: "#10b981",
-          wickDownColor: "#ef4444",
-          priceFormat: { type: "price", precision: dec, minMove: minMove }
-        });
+          lwCandleSeries = lwChart.addCandlestickSeries({
+            upColor: "#10b981",
+            downColor: "#ef4444",
+            borderUpColor: "#10b981",
+            borderDownColor: "#ef4444",
+            wickUpColor: "#10b981",
+            wickDownColor: "#ef4444",
+            priceFormat: { type: "price", precision: dec, minMove: minMove }
+          });
 
-        lwBbUpSeries = lwChart.addLineSeries({
-          color: "rgba(139, 92, 246, 0.9)",
-          lineWidth: 2,
-          priceLineVisible: false,
-          lastValueVisible: false
-        });
+          lwBbUpSeries = lwChart.addLineSeries({
+            color: "rgba(139, 92, 246, 0.9)",
+            lineWidth: 2,
+            priceLineVisible: false,
+            lastValueVisible: false
+          });
 
-        lwBbLowSeries = lwChart.addLineSeries({
-          color: "rgba(139, 92, 246, 0.9)",
-          lineWidth: 2,
-          priceLineVisible: false,
-          lastValueVisible: false
-        });
+          lwBbLowSeries = lwChart.addLineSeries({
+            color: "rgba(139, 92, 246, 0.9)",
+            lineWidth: 2,
+            priceLineVisible: false,
+            lastValueVisible: false
+          });
 
-        lwEmaSeries = lwChart.addLineSeries({
-          color: "#f59e0b",
-          lineWidth: 2,
-          priceLineVisible: false,
-          lastValueVisible: true
-        });
+          lwEmaSeries = lwChart.addLineSeries({
+            color: "#f59e0b",
+            lineWidth: 2,
+            priceLineVisible: false,
+            lastValueVisible: true
+          });
 
-        lwPriceLines = [];
+          lwPriceLines = [];
+        } else {
+          lwCandleSeries.applyOptions({
+            priceFormat: { type: "price", precision: dec, minMove: minMove }
+          });
+        }
         return true;
       }
 
@@ -1070,6 +1138,7 @@
         canvas.style.display = "block";
 
         const rect = canvas.parentElement.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
         canvas.width = rect.width;
         canvas.height = rect.height;
         const ctx = canvas.getContext("2d");
@@ -1090,25 +1159,65 @@
         candles.forEach(c => {
           minP = Math.min(minP, c.low);
           maxP = Math.max(maxP, c.high);
+          if (toggles.bb && c.bb_lower != null) minP = Math.min(minP, c.bb_lower);
+          if (toggles.bb && c.bb_upper != null) maxP = Math.max(maxP, c.bb_upper);
+          if (toggles.ema && c.ema200 != null) {
+            minP = Math.min(minP, c.ema200);
+            maxP = Math.max(maxP, c.ema200);
+          }
         });
         if (toggles.sr) {
           (analysis.resistances || []).forEach(r => { if (typeof r.price === "number") { minP = Math.min(minP, r.price); maxP = Math.max(maxP, r.price); } });
           (analysis.supports || []).forEach(s => { if (typeof s.price === "number") { minP = Math.min(minP, s.price); maxP = Math.max(maxP, s.price); } });
         }
+        if (!Number.isFinite(minP) || !Number.isFinite(maxP)) return;
         const pad = Math.max((maxP - minP) * 0.06, 1e-6);
         minP -= pad;
         maxP += pad;
         const range = maxP - minP;
         const yOf = (p) => padT + ((maxP - p) / range) * plotH;
 
+        ctx.strokeStyle = "rgba(30, 41, 59, 0.55)";
+        ctx.lineWidth = 1;
+        for (let i = 0; i <= 5; i++) {
+          const y = padT + (plotH / 5) * i;
+          ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+          ctx.fillStyle = "#64748b";
+          ctx.font = "11px monospace";
+          ctx.fillText((maxP - (range / 5) * i).toFixed(dec), w - padR + 6, y + 4);
+        }
+
         const stepX = plotW / candles.length;
         const bodyW = Math.max(2.5, stepX * 0.62);
+
+        function drawSeriesLine(key, color, width) {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = width;
+          ctx.beginPath();
+          let started = false;
+          candles.forEach((c, i) => {
+            if (c[key] == null || !Number.isFinite(Number(c[key]))) return;
+            const x = padL + i * stepX + stepX / 2;
+            const y = yOf(Number(c[key]));
+            if (!started) { ctx.moveTo(x, y); started = true; } else { ctx.lineTo(x, y); }
+          });
+          ctx.stroke();
+        }
+
+        if (toggles.bb) {
+          drawSeriesLine("bb_upper", "rgba(139, 92, 246, 0.9)", 1.5);
+          drawSeriesLine("bb_lower", "rgba(139, 92, 246, 0.9)", 1.5);
+        }
+        if (toggles.ema) {
+          drawSeriesLine("ema200", "#f59e0b", 2);
+        }
 
         candles.forEach((c, i) => {
           const x = padL + i * stepX + stepX / 2;
           const color = c.close >= c.open ? "#10b981" : "#ef4444";
           ctx.strokeStyle = color;
           ctx.fillStyle = color;
+          ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(x, yOf(c.high));
           ctx.lineTo(x, yOf(c.low));
@@ -1120,6 +1229,7 @@
 
         if (toggles.sr) {
           (analysis.resistances || []).forEach((r, idx) => {
+            if (typeof r.price !== "number") return;
             const y = yOf(r.price);
             ctx.strokeStyle = "#ef4444";
             ctx.lineWidth = 3;
@@ -1129,6 +1239,7 @@
             ctx.fillText(`R${idx + 1}: ${Number(r.price).toFixed(dec)}`, w - padR + 4, y + 4);
           });
           (analysis.supports || []).forEach((s, idx) => {
+            if (typeof s.price !== "number") return;
             const y = yOf(s.price);
             ctx.strokeStyle = "#10b981";
             ctx.lineWidth = 3;
@@ -1142,93 +1253,112 @@
 
       function renderLightweightChart() {
         if (toggles.tv || !lastChartData || !Array.isArray(lastChartData.candles) || !lastChartData.candles.length) return;
-        const ok = initLightweightChart();
-        if (!ok) {
-          drawFallbackCanvas();
-          return;
-        }
         document.getElementById("fallbackCanvas").style.display = "none";
         document.getElementById("lwContainer").style.display = "block";
 
-        const tfSecMap = { "1M": 60, "5M": 300, "15M": 900, "1H": 3600 };
-        const stepSec = tfSecMap[currentTimeframe] || 300;
-        const candles = lastChartData.candles;
-        const nowSec = Math.floor(Date.now() / 1000);
-        const lastClosedUtc = Math.floor(nowSec / stepSec) * stepSec - stepSec;
-        const tzOffsetSec = 2 * 3600;
-        const fallbackStartTs = lastClosedUtc - (candles.length - 1) * stepSec + tzOffsetSec;
+        try {
+          const ok = initLightweightChart();
+          if (!ok) {
+            drawFallbackCanvas();
+            return;
+          }
 
-        const candlePoints = [];
-        const bbUpPoints = [];
-        const bbLowPoints = [];
-        const emaPoints = [];
+          const tfSecMap = { "1M": 60, "5M": 300, "15M": 900, "1H": 3600 };
+          const stepSec = tfSecMap[currentTimeframe] || 300;
+          const candles = lastChartData.candles;
+          const nowSec = Math.floor(Date.now() / 1000);
+          const lastClosedUtc = Math.floor(nowSec / stepSec) * stepSec - stepSec;
+          const tzOffsetSec = 2 * 3600;
+          const fallbackStartTs = lastClosedUtc - (candles.length - 1) * stepSec + tzOffsetSec;
 
-        candles.forEach((c, idx) => {
-          const ts = (typeof c.ts === "number" && c.ts > 0) ? c.ts : (fallbackStartTs + idx * stepSec);
-          candlePoints.push({
-            time: ts,
-            open: Number(c.open),
-            high: Number(c.high),
-            low: Number(c.low),
-            close: Number(c.close)
+          const candlePoints = [];
+          const bbUpPoints = [];
+          const bbLowPoints = [];
+          const emaPoints = [];
+          let lastTs = -1;
+
+          candles.forEach((c, idx) => {
+            const ts = (typeof c.ts === "number" && Number.isFinite(c.ts) && c.ts > 0)
+              ? Math.floor(c.ts)
+              : (fallbackStartTs + idx * stepSec);
+            if (ts <= lastTs) return;
+            const o = Number(c.open), h = Number(c.high), l = Number(c.low), cl = Number(c.close);
+            if (![o, h, l, cl].every(Number.isFinite)) return;
+            lastTs = ts;
+
+            candlePoints.push({ time: ts, open: o, high: h, low: l, close: cl });
+            if (c.bb_upper != null && Number.isFinite(Number(c.bb_upper))) {
+              bbUpPoints.push({ time: ts, value: Number(c.bb_upper) });
+            }
+            if (c.bb_lower != null && Number.isFinite(Number(c.bb_lower))) {
+              bbLowPoints.push({ time: ts, value: Number(c.bb_lower) });
+            }
+            if (c.ema200 != null && Number.isFinite(Number(c.ema200))) {
+              emaPoints.push({ time: ts, value: Number(c.ema200) });
+            }
           });
-          if (c.bb_upper != null) bbUpPoints.push({ time: ts, value: Number(c.bb_upper) });
-          if (c.bb_lower != null) bbLowPoints.push({ time: ts, value: Number(c.bb_lower) });
-          if (c.ema200 != null) emaPoints.push({ time: ts, value: Number(c.ema200) });
-        });
 
-        lwCandleSeries.setData(candlePoints);
-        lwBbUpSeries.setData(toggles.bb ? bbUpPoints : []);
-        lwBbLowSeries.setData(toggles.bb ? bbLowPoints : []);
-        lwEmaSeries.setData(toggles.ema ? emaPoints : []);
+          if (!candlePoints.length) return;
 
-        clearLwPriceLines();
-        const analysis = lastChartData.analysis || {};
+          lwCandleSeries.setData(candlePoints);
+          lwBbUpSeries.setData(toggles.bb ? bbUpPoints : []);
+          lwBbLowSeries.setData(toggles.bb ? bbLowPoints : []);
+          lwEmaSeries.setData(toggles.ema ? emaPoints : []);
 
-        if (toggles.sr) {
-          (analysis.resistances || []).forEach((r, idx) => {
-            if (typeof r.price !== "number") return;
-            const pl = lwCandleSeries.createPriceLine({
-              price: r.price,
-              color: "#ef4444",
-              lineWidth: 3,
-              lineStyle: LightweightCharts.LineStyle.Solid,
-              axisLabelVisible: true,
-              title: `مقاومة ${idx + 1}`
+          clearLwPriceLines();
+          const analysis = lastChartData.analysis || {};
+
+          if (toggles.sr) {
+            (analysis.resistances || []).forEach((r, idx) => {
+              if (typeof r.price !== "number" || !Number.isFinite(r.price)) return;
+              const pl = lwCandleSeries.createPriceLine({
+                price: r.price,
+                color: "#ef4444",
+                lineWidth: 3,
+                lineStyle: LightweightCharts.LineStyle.Solid,
+                axisLabelVisible: true,
+                title: `مقاومة ${idx + 1}`
+              });
+              lwPriceLines.push(pl);
             });
-            lwPriceLines.push(pl);
-          });
 
-          (analysis.supports || []).forEach((s, idx) => {
-            if (typeof s.price !== "number") return;
-            const pl = lwCandleSeries.createPriceLine({
-              price: s.price,
-              color: "#10b981",
-              lineWidth: 3,
-              lineStyle: LightweightCharts.LineStyle.Solid,
-              axisLabelVisible: true,
-              title: `دعم ${idx + 1}`
+            (analysis.supports || []).forEach((s, idx) => {
+              if (typeof s.price !== "number" || !Number.isFinite(s.price)) return;
+              const pl = lwCandleSeries.createPriceLine({
+                price: s.price,
+                color: "#10b981",
+                lineWidth: 3,
+                lineStyle: LightweightCharts.LineStyle.Solid,
+                axisLabelVisible: true,
+                title: `دعم ${idx + 1}`
+              });
+              lwPriceLines.push(pl);
             });
-            lwPriceLines.push(pl);
-          });
+          }
+
+          if (toggles.fib && analysis.fib) {
+            Object.entries(analysis.fib).forEach(([k, val]) => {
+              if (typeof val !== "number" || !Number.isFinite(val)) return;
+              const pl = lwCandleSeries.createPriceLine({
+                price: val,
+                color: "rgba(236, 72, 153, 0.55)",
+                lineWidth: 1,
+                lineStyle: LightweightCharts.LineStyle.Dashed,
+                axisLabelVisible: false,
+                title: `Fib ${k}`
+              });
+              lwPriceLines.push(pl);
+            });
+          }
+
+          const fitKey = `${currentSymbol}_${currentTimeframe}`;
+          if (lastFittedKey !== fitKey) {
+            lwChart.timeScale().fitContent();
+            lastFittedKey = fitKey;
+          }
+        } catch (_) {
+          drawFallbackCanvas();
         }
-
-        if (toggles.fib && analysis.fib) {
-          Object.entries(analysis.fib).forEach(([k, val]) => {
-            if (typeof val !== "number") return;
-            const pl = lwCandleSeries.createPriceLine({
-              price: val,
-              color: "rgba(236, 72, 153, 0.55)",
-              lineWidth: 1,
-              lineStyle: LightweightCharts.LineStyle.Dashed,
-              axisLabelVisible: false,
-              title: `Fib ${k}`
-            });
-            lwPriceLines.push(pl);
-          });
-        }
-
-        lwChart.timeScale().fitContent();
       }
 
       function getStudiesForStrategy(stratId, tf) {
@@ -1281,13 +1411,16 @@
         });
       }
 
-      function syncChartTogglesToStrategy(stratId) {
+      function syncChartTogglesToStrategy(stratId, tf) {
         if (stratId === "2" || stratId === "4") {
           toggles.ema = false;
           toggles.bb = true;
         } else if (stratId === "5") {
           toggles.ema = true;
           toggles.bb = false;
+        } else if (stratId === "0" && tf === "1H") {
+          toggles.ema = true;
+          toggles.bb = true;
         } else {
           toggles.ema = true;
           toggles.bb = true;
@@ -1296,6 +1429,12 @@
           const k = btn.dataset.ind;
           if (k in toggles) btn.classList.toggle("active", toggles[k]);
         });
+      }
+
+      function getCurrentCandleBucketKey(tf, nowMs) {
+        const stepSec = tf === "1M" ? 60 : tf === "5M" ? 300 : tf === "1H" ? 3600 : 900;
+        const bucketIdx = Math.floor(nowMs / (stepSec * 1000));
+        return `${tf}:${bucketIdx}`;
       }
 
       document.querySelectorAll(".tab-btn").forEach(btn => {
@@ -1312,6 +1451,10 @@
           document.querySelectorAll(".tf-btn").forEach(b => b.classList.remove("active"));
           btn.classList.add("active");
           currentTimeframe = btn.dataset.tf;
+          lastFittedKey = "";
+          // منع إطلاق فحص تلقائي فوري لشمعة قديمة بمجرد تغيير الفريم
+          lastScannedCandleKey = getCurrentCandleBucketKey(currentTimeframe, Date.now());
+          syncChartTogglesToStrategy(currentStrategy, currentTimeframe);
           updateHeaderTitles();
           if (toggles.tv) loadTradingView();
           analyzeCurrentPair();
@@ -1320,6 +1463,7 @@
 
       pairSelect.addEventListener("change", () => {
         currentSymbol = pairSelect.value;
+        lastFittedKey = "";
         updateHeaderTitles();
         connectFinnhub(currentSymbol);
         if (toggles.tv) loadTradingView();
@@ -1332,16 +1476,18 @@
           setTimeframeUI("5M");
         } else if (currentStrategy === "5" && currentTimeframe !== "1H") {
           setTimeframeUI("1H");
-        } else if (["1", "2", "3", "6"].includes(currentStrategy) && currentTimeframe === "5M") {
+        } else if (["1", "2", "3", "6"].includes(currentStrategy) && currentTimeframe !== "15M") {
           setTimeframeUI("15M");
         }
-        syncChartTogglesToStrategy(currentStrategy);
+        syncChartTogglesToStrategy(currentStrategy, currentTimeframe);
         if (toggles.tv) loadTradingView();
         analyzeCurrentPair();
       });
 
       function setTimeframeUI(tf) {
         currentTimeframe = tf;
+        lastFittedKey = "";
+        lastScannedCandleKey = getCurrentCandleBucketKey(currentTimeframe, Date.now());
         document.querySelectorAll(".tf-btn").forEach(b => {
           b.classList.toggle("active", b.dataset.tf === tf);
         });
@@ -1369,8 +1515,19 @@
             document.getElementById("tvContainer").style.display = toggles.tv ? "block" : "none";
             document.getElementById("lwContainer").style.display = toggles.tv ? "none" : "block";
             document.getElementById("fallbackCanvas").style.display = "none";
-            if (toggles.tv) loadTradingView();
-            else renderLightweightChart();
+            if (toggles.tv) {
+              loadTradingView();
+            } else {
+              lastFittedKey = "";
+              renderLightweightChart();
+              if (lwChart) {
+                const c = document.getElementById("lwContainer");
+                if (c.clientWidth > 0 && c.clientHeight > 0) {
+                  lwChart.applyOptions({ width: c.clientWidth, height: c.clientHeight });
+                  lwChart.timeScale().fitContent();
+                }
+              }
+            }
           } else if (!toggles.tv) {
             renderLightweightChart();
           }
@@ -1380,9 +1537,23 @@
       window.addEventListener("resize", () => {
         if (!toggles.tv && lwChart) {
           const c = document.getElementById("lwContainer");
-          lwChart.applyOptions({ width: c.clientWidth, height: c.clientHeight });
-        } else if (!toggles.tv && typeof LightweightCharts === "undefined") {
+          if (c.clientWidth > 0 && c.clientHeight > 0) {
+            lwChart.applyOptions({ width: c.clientWidth, height: c.clientHeight });
+          }
+        } else if (!toggles.tv && document.getElementById("fallbackCanvas").style.display === "block") {
           drawFallbackCanvas();
+        }
+      });
+
+      window.addEventListener("beforeunload", () => {
+        if (finnhubReconnectTimer) {
+          clearTimeout(finnhubReconnectTimer);
+          finnhubReconnectTimer = null;
+        }
+        finnhubConnId += 1;
+        if (finnhubSocket) {
+          try { finnhubSocket.close(); } catch (_) {}
+          finnhubSocket = null;
         }
       });
 
@@ -1390,19 +1561,33 @@
         try {
           const fmt = new Intl.DateTimeFormat("en-GB", {
             timeZone: "Asia/Hebron",
+            weekday: "short",
             hour: "2-digit",
             minute: "2-digit",
             second: "2-digit",
             hour12: false
           });
           const parts = fmt.formatToParts(dateObj);
-          const getP = (t) => Number(parts.find(p => p.type === t)?.value || 0);
-          return { h: getP("hour"), m: getP("minute"), s: getP("second") };
+          const getP = (t) => parts.find(p => p.type === t)?.value || "";
+          const wd = getP("weekday");
+          const isWeekend = (wd === "Sat" || wd === "Sun");
+          return {
+            h: Number(getP("hour") || 0),
+            m: Number(getP("minute") || 0),
+            s: Number(getP("second") || 0),
+            isWeekend: isWeekend
+          };
         } catch (_) {
           const utcMs = dateObj.getTime() + dateObj.getTimezoneOffset() * 60000;
           const g = new Date(utcMs + 2 * 3600000);
-          return { h: g.getHours(), m: g.getMinutes(), s: g.getSeconds() };
+          const d = g.getDay();
+          return { h: g.getHours(), m: g.getMinutes(), s: g.getSeconds(), isWeekend: (d === 0 || d === 6) };
         }
+      }
+
+      function isWithinGazaTradingHours(dateObj = new Date()) {
+        const g = getGazaParts(dateObj);
+        return !g.isWeekend && g.h >= 10 && g.h < 22;
       }
 
       function updateClocks() {
@@ -1412,6 +1597,14 @@
         const mm = String(g.m).padStart(2, "0");
         const ss = String(g.s).padStart(2, "0");
         document.getElementById("gazaClock").textContent = `توقيت غزة: ${hh}:${mm}:${ss}`;
+
+        const hoursPill = document.getElementById("tradingHoursPill");
+        const inHours = !g.isWeekend && g.h >= 10 && g.h < 22;
+        hoursPill.classList.toggle("open", inHours);
+        hoursPill.classList.toggle("closed-hours", !inHours);
+        hoursPill.innerHTML = inHours
+          ? '<span class="session-dot"></span> وقت التداول: نشط (10 ص – 10 م)'
+          : '<span class="session-dot"></span> وقت التداول: متوقف (10 ص – 10 م)';
 
         const utcH = now.getUTCHours();
         document.getElementById("sess-sydney").classList.toggle("open", utcH >= 22 || utcH < 7);
@@ -1430,41 +1623,84 @@
 
       function connectFinnhub(symbol) {
         if (!finnhubKey) return;
+        if (finnhubReconnectTimer) {
+          clearTimeout(finnhubReconnectTimer);
+          finnhubReconnectTimer = null;
+        }
+        const myConnId = ++finnhubConnId;
         if (finnhubSocket) {
-          try { finnhubSocket.close(); } catch (_) {}
+          try { finnhubSocket.onclose = null; finnhubSocket.close(); } catch (_) {}
           finnhubSocket = null;
         }
         const fhSym = "OANDA:" + symbol.replace("/", "_");
         try {
-          finnhubSocket = new WebSocket(`wss://ws.finnhub.io?token=${finnhubKey}`);
-          finnhubSocket.onopen = () => {
-            finnhubSocket.send(JSON.stringify({ type: "subscribe", symbol: fhSym }));
+          const ws = new WebSocket(`wss://ws.finnhub.io?token=${finnhubKey}`);
+          finnhubSocket = ws;
+          ws.onopen = () => {
+            if (myConnId !== finnhubConnId) {
+              try { ws.close(); } catch (_) {}
+              return;
+            }
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: "subscribe", symbol: fhSym }));
+            }
           };
-          finnhubSocket.onmessage = (event) => {
+          ws.onmessage = (event) => {
             try {
+              if (myConnId !== finnhubConnId || currentSymbol !== symbol) return;
               const msg = JSON.parse(event.data);
               if (msg.type === "trade" && Array.isArray(msg.data) && msg.data.length > 0) {
-                const price = msg.data[msg.data.length - 1].p;
-                const dec = symbol.includes("JPY") ? 3 : 5;
-                document.getElementById("livePriceVal").textContent = Number(price).toFixed(dec);
+                const price = Number(msg.data[msg.data.length - 1].p);
+                if (Number.isFinite(price)) {
+                  const dec = symbol.includes("JPY") ? 3 : 5;
+                  document.getElementById("livePriceVal").textContent = price.toFixed(dec);
+                }
               }
             } catch (_) {}
+          };
+          ws.onclose = () => {
+            if (myConnId !== finnhubConnId || currentSymbol !== symbol) return;
+            finnhubReconnectTimer = setTimeout(() => {
+              if (myConnId === finnhubConnId && currentSymbol === symbol) {
+                connectFinnhub(symbol);
+              }
+            }, 5000);
+          };
+          ws.onerror = () => {
+            try { ws.close(); } catch (_) {}
           };
         } catch (_) {}
       }
 
+      function unlockAudioContext() {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+          if (sharedAudioCtx.state === "suspended") {
+            sharedAudioCtx.resume().catch(() => {});
+          }
+        } catch (_) {}
+      }
+      document.addEventListener("pointerdown", unlockAudioContext, { passive: true });
+
       function playAlertBeep() {
         try {
-          const ctx = new (window.AudioContext || window.webkitAudioContext)();
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+          if (sharedAudioCtx.state === "suspended") {
+            sharedAudioCtx.resume().catch(() => {});
+          }
+          const osc = sharedAudioCtx.createOscillator();
+          const gain = sharedAudioCtx.createGain();
           osc.type = "sine";
-          osc.frequency.setValueAtTime(880, ctx.currentTime);
-          gain.gain.setValueAtTime(0.12, ctx.currentTime);
+          osc.frequency.setValueAtTime(880, sharedAudioCtx.currentTime);
+          gain.gain.setValueAtTime(0.12, sharedAudioCtx.currentTime);
           osc.connect(gain);
-          gain.connect(ctx.destination);
+          gain.connect(sharedAudioCtx.destination);
           osc.start();
-          osc.stop(ctx.currentTime + 0.28);
+          osc.stop(sharedAudioCtx.currentTime + 0.28);
         } catch (_) {}
       }
 
@@ -1486,10 +1722,10 @@
 
         if (items.length > 0) {
           indListEl.innerHTML = items.map(it =>
-            `<div class="level-row"><span>${it.label}</span><span>${it.value ?? "--"}</span></div>`
+            `<div class="level-row"><span>${escapeHtml(it.label)}</span><span>${escapeHtml(it.value ?? "--")}</span></div>`
           ).join("");
           quickIndEl.innerHTML = items.map(it =>
-            `<span class="chip">${it.label}: <b>${it.value ?? "--"}</b></span>`
+            `<span class="chip">${escapeHtml(it.label)}: <b>${escapeHtml(it.value ?? "--")}</b></span>`
           ).join("");
         } else {
           indListEl.innerHTML = `<div class="level-row"><span>لا تتوفر مؤشرات حالياً</span><span>--</span></div>`;
@@ -1502,18 +1738,18 @@
         const supArr = analysis.supports || [];
 
         const resRows = resArr.map(r =>
-          `<div class="level-row res"><span style="color:#f87171">مقاومة (${r.touches} لمسات)</span><span>${r.price}</span></div>`
+          `<div class="level-row res"><span style="color:#f87171">مقاومة (${escapeHtml(r.touches)} لمسات)</span><span>${escapeHtml(r.price)}</span></div>`
         );
         const supRows = supArr.map(s =>
-          `<div class="level-row sup"><span style="color:#34d399">دعم (${s.touches} لمسات)</span><span>${s.price}</span></div>`
+          `<div class="level-row sup"><span style="color:#34d399">دعم (${escapeHtml(s.touches)} لمسات)</span><span>${escapeHtml(s.price)}</span></div>`
         );
         const allSr = [...resRows, ...supRows];
         srEl.innerHTML = allSr.length > 0
           ? allSr.join("")
           : `<div style="color:var(--text-muted);font-size:12px;">لا توجد مستويات دعم أو مقاومة واضحة حالياً.</div>`;
 
-        const quickRes = resArr.map(r => `<span class="chip res">مقاومة: <b>${r.price}</b></span>`);
-        const quickSup = supArr.map(s => `<span class="chip sup">دعم: <b>${s.price}</b></span>`);
+        const quickRes = resArr.map(r => `<span class="chip res">مقاومة: <b>${escapeHtml(r.price)}</b></span>`);
+        const quickSup = supArr.map(s => `<span class="chip sup">دعم: <b>${escapeHtml(s.price)}</b></span>`);
         const allQuickSr = [...quickRes, ...quickSup];
         quickSrEl.innerHTML = allQuickSr.length > 0
           ? allQuickSr.join("")
@@ -1522,55 +1758,87 @@
         const fibList = document.getElementById("fibLevelsList");
         const fibEntries = Object.entries(analysis.fib || {});
         fibList.innerHTML = fibEntries.length > 0
-          ? fibEntries.map(([k, v]) => `<div class="level-row"><span>Fib ${k}</span><span>${v}</span></div>`).join("")
+          ? fibEntries.map(([k, v]) => `<div class="level-row"><span>Fib ${escapeHtml(k)}</span><span>${escapeHtml(v)}</span></div>`).join("")
           : `<div style="color:var(--text-muted);font-size:12px;">لا تتوفر مستويات فيبوناتشي حالياً.</div>`;
       }
 
       async function analyzeCurrentPair(silent = false) {
+        const mySeq = ++analyzeReqSeq;
+        if (analyzeAbortController) {
+          try { analyzeAbortController.abort(); } catch (_) {}
+        }
+        const controller = new AbortController();
+        analyzeAbortController = controller;
+        const timerId = setTimeout(() => controller.abort(), 25000);
+
+        const reqSymbol = currentSymbol;
         const signalBox = document.getElementById("signalBox");
         const signalReason = document.getElementById("signalReason");
+        const stratBadge = document.getElementById("signalStrategyBadge");
         signalBox.className = "signal-box";
         signalBox.textContent = "⏳ جارٍ التحليل...";
         signalReason.textContent = "يتم جلب أحدث الشموع وحساب المؤشرات والدعوم والمقاومات...";
+        stratBadge.className = "signal-strategy-badge";
+        stratBadge.textContent = "🔎 جارٍ التحقق من الاستراتيجيات...";
 
         try {
-          const url = `/api/analyze?symbol=${encodeURIComponent(currentSymbol)}&timeframe=${encodeURIComponent(currentTimeframe)}&strategy=${encodeURIComponent(currentStrategy)}`;
-          const resp = await fetch(url);
+          const url = `/api/analyze?symbol=${encodeURIComponent(reqSymbol)}&timeframe=${encodeURIComponent(currentTimeframe)}&strategy=${encodeURIComponent(currentStrategy)}`;
+          const resp = await fetch(url, { signal: controller.signal });
+          clearTimeout(timerId);
+          if (mySeq !== analyzeReqSeq) return;
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
           const data = await resp.json();
+          if (mySeq !== analyzeReqSeq) return;
 
           if (!data.ok) {
             signalBox.textContent = "⚠️ تنبيه";
             signalReason.textContent = data.error || "تعذر جلب البيانات.";
+            stratBadge.textContent = "⚠️ تعذر تحديد الاستراتيجية";
             return;
           }
 
           if (data.finnhub_key && !finnhubKey) {
             finnhubKey = data.finnhub_key;
-            connectFinnhub(currentSymbol);
+            connectFinnhub(reqSymbol);
           }
 
           lastChartData = data;
-          const a = data.analysis;
-          const dec = currentSymbol.includes("JPY") ? 3 : 5;
+          const a = data.analysis || {};
+          const dec = reqSymbol.includes("JPY") ? 3 : 5;
+          const lp = Number(a.live_price);
+          document.getElementById("livePriceVal").textContent = Number.isFinite(lp) ? lp.toFixed(dec) : "-----.--";
 
-          document.getElementById("livePriceVal").textContent = Number(a.live_price).toFixed(dec);
+          const stratName = a.signal_strategy_name || (a.strategy_indicators && a.strategy_indicators.strategy_name) || "الفحص الشامل";
+          const expLbl = a.signal_expiry || (a.strategy_indicators && a.strategy_indicators.expiry) || "";
+
           signalBox.className = "signal-box " + (a.signal === "CALL" || a.signal === "PUT" ? a.signal : "");
           if (a.signal === "CALL") {
+            stratBadge.className = "signal-strategy-badge active-signal";
+            stratBadge.textContent = `📌 مصدر الإشارة: ${stratName}${expLbl ? ` | مدة الصفقة: ${expLbl}` : ""}`;
             signalBox.textContent = `🟢 صعود (CALL) — ثقة ${a.confidence}%`;
             if (!silent) playAlertBeep();
           } else if (a.signal === "PUT") {
+            stratBadge.className = "signal-strategy-badge active-signal";
+            stratBadge.textContent = `📌 مصدر الإشارة: ${stratName}${expLbl ? ` | مدة الصفقة: ${expLbl}` : ""}`;
             signalBox.textContent = `🔴 هبوط (PUT) — ثقة ${a.confidence}%`;
             if (!silent) playAlertBeep();
           } else {
+            stratBadge.className = "signal-strategy-badge";
+            stratBadge.textContent = `🔎 الاستراتيجية النشطة: ${stratName}`;
             signalBox.textContent = "⏸️ انتظار (WAIT)";
           }
-          signalReason.textContent = a.reason;
+          signalReason.textContent = a.reason || "";
 
           renderMarketTabAndFooter(a);
           if (!toggles.tv) renderLightweightChart();
-        } catch (_) {
+        } catch (err) {
+          clearTimeout(timerId);
+          if (mySeq !== analyzeReqSeq) return;
           signalBox.textContent = "⚠️ خطأ اتصال";
-          signalReason.textContent = "تعذر الاتصال بالسيرفر، تأكد من الإنترنت وأعد المحاولة.";
+          signalReason.textContent = (err && err.name === "AbortError")
+            ? "انتهت مهلة التحليل — أعد المحاولة بعد ثوانٍ."
+            : "تعذر الاتصال بالسيرفر، تأكد من الإنترنت وأعد المحاولة.";
+          stratBadge.textContent = "⚠️ تعذر الاتصال";
         }
       }
 
@@ -1581,7 +1849,7 @@
         const box = document.getElementById("scanResults");
         scanBtn.disabled = true;
         scanBtn.textContent = "⏳ جارٍ المسح...";
-        box.innerHTML = `<div style="color:var(--gold);text-align:center;">🔍 جارٍ مسح 19/19 زوجاً على فريم ${currentTimeframe}... قد يستغرق 5–12 ثانية.</div>`;
+        box.innerHTML = `<div style="color:var(--gold);text-align:center;">🔍 جارٍ مسح 19/19 زوجاً على فريم ${escapeHtml(currentTimeframe)}... قد يستغرق 5–12 ثانية.</div>`;
         box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 
         const controller = new AbortController();
@@ -1599,7 +1867,7 @@
           const msg = err && err.name === "AbortError"
             ? "⏳ انتهت مهلة المسح (45 ثانية) — أعد المحاولة بعد ثوانٍ."
             : "⚠️ تعذر إتمام المسح حالياً. تأكد من اتصالك بالسيرفر.";
-          box.innerHTML = `<div style="color:var(--red);text-align:center;">${msg}</div>`;
+          box.innerHTML = `<div style="color:var(--red);text-align:center;">${escapeHtml(msg)}</div>`;
         } finally {
           isManualScanning = false;
           scanBtn.disabled = false;
@@ -1609,26 +1877,30 @@
 
       function renderScanResults(data, isAuto = false) {
         const box = document.getElementById("scanResults");
-        if (!data.ok) {
-          box.innerHTML = `<div style="color:var(--red);text-align:center;line-height:1.5;">${data.error || "خطأ في المسح"}</div>`;
+        if (!data || !data.ok) {
+          box.innerHTML = `<div style="color:var(--red);text-align:center;line-height:1.5;">${escapeHtml((data && data.error) || "خطأ في المسح")}</div>`;
           return;
         }
         const nowTime = new Date().toLocaleTimeString("en-GB", { hour12: false });
-        const modeBadge = isAuto ? `رادار تلقائي — آخر فحص: <b>${nowTime}</b>` : `فحص يدوي — <b>${nowTime}</b>`;
+        const modeBadge = isAuto ? `رادار تلقائي — آخر فحص: <b>${escapeHtml(nowTime)}</b>` : `فحص يدوي — <b>${escapeHtml(nowTime)}</b>`;
         let noteHtml = "";
         if (data.note) {
-          noteHtml = `<div style="color:var(--gold);font-size:11px;margin-bottom:6px;">⚠️ ${data.note}</div>`;
+          noteHtml = `<div style="color:var(--gold);font-size:11px;margin-bottom:6px;">⚠️ ${escapeHtml(data.note)}</div>`;
         }
-        let html = `<div style="color:var(--text-muted);margin-bottom:8px;line-height:1.5;">${modeBadge}<br>تم فحص <b>${data.scanned}/${data.total}</b> زوجاً</div>${noteHtml}`;
-        if (data.confirmed && data.confirmed.length > 0) {
+        let html = `<div style="color:var(--text-muted);margin-bottom:8px;line-height:1.5;">${modeBadge}<br>تم فحص <b>${escapeHtml(data.scanned)}/${escapeHtml(data.total)}</b> زوجاً</div>${noteHtml}`;
+        if (Array.isArray(data.confirmed) && data.confirmed.length > 0) {
           html += `<div style="color:var(--green);font-weight:700;margin-bottom:5px;">🎯 فرص مؤكدة الآن:</div>`;
           data.confirmed.forEach(c => {
-            html += `<div class="scan-item" data-sym="${c.symbol}">
-              <span><b>${c.symbol}</b> (${c.signal === "CALL" ? "🟢 صعود" : "🔴 هبوط"})</span>
-              <span style="color:var(--gold)">ثقة ${c.confidence}%</span>
+            const stratLbl = c.strategy_name ? `📌 ${c.strategy_name}${c.expiry ? ` | انتهاء: ${c.expiry}` : ""}` : "";
+            html += `<div class="scan-item" data-sym="${escapeHtml(c.symbol)}">
+              <div class="scan-item-top">
+                <span><b>${escapeHtml(c.symbol)}</b> (${c.signal === "CALL" ? "🟢 صعود" : "🔴 هبوط"})</span>
+                <span style="color:var(--gold)">ثقة ${escapeHtml(c.confidence)}%</span>
+              </div>
+              ${stratLbl ? `<div class="scan-item-strat">${escapeHtml(stratLbl)}</div>` : ""}
             </div>`;
           });
-        } else {
+        } else if (!data.outside_hours) {
           html += `<div style="color:var(--text-muted);text-align:center;">لا توجد إشارة مؤكدة في هذه الشمعة.</div>`;
         }
         box.innerHTML = html;
@@ -1636,6 +1908,7 @@
           el.addEventListener("click", () => {
             currentSymbol = el.dataset.sym;
             pairSelect.value = currentSymbol;
+            lastFittedKey = "";
             updateHeaderTitles();
             connectFinnhub(currentSymbol);
             if (toggles.tv) loadTradingView();
@@ -1651,7 +1924,7 @@
       // وحدة إدارة رأس المال (الربح التراكمي والعادي + هدف 3 صفقات)
       // ==========================================
       const CAP_STORAGE_KEY = "m15_sniper_cap_state_v1";
-      let capState = {
+      const CAP_DEFAULTS = {
         mode: "compound",
         sessionStart: 200,
         payout: 90,
@@ -1662,11 +1935,31 @@
         dayWins: 0,
         dayLosses: 0
       };
+      let capState = Object.assign({}, CAP_DEFAULTS);
+
+      function sanitizePositive(val, fallback) {
+        const n = Number(val);
+        return (Number.isFinite(n) && n > 0) ? n : fallback;
+      }
+
+      function sanitizeNonNegInt(val, fallback) {
+        const n = parseInt(val, 10);
+        return (Number.isFinite(n) && n >= 0) ? n : fallback;
+      }
 
       try {
         const saved = JSON.parse(localStorage.getItem(CAP_STORAGE_KEY) || "null");
         if (saved && typeof saved === "object") {
-          capState = Object.assign(capState, saved);
+          capState.mode = saved.mode === "fixed" ? "fixed" : "compound";
+          capState.sessionStart = sanitizePositive(saved.sessionStart, CAP_DEFAULTS.sessionStart);
+          capState.payout = sanitizePositive(saved.payout, CAP_DEFAULTS.payout);
+          capState.risk = sanitizePositive(saved.risk, CAP_DEFAULTS.risk);
+          capState.initialCapital = sanitizePositive(saved.initialCapital, CAP_DEFAULTS.initialCapital);
+          const bal = Number(saved.currentBalance);
+          capState.currentBalance = (Number.isFinite(bal) && bal >= 0) ? bal : capState.sessionStart;
+          capState.dayNumber = Math.max(1, sanitizeNonNegInt(saved.dayNumber, 1));
+          capState.dayWins = sanitizeNonNegInt(saved.dayWins, 0);
+          capState.dayLosses = sanitizeNonNegInt(saved.dayLosses, 0);
         }
       } catch (_) {}
 
@@ -1742,13 +2035,13 @@
       }
 
       document.getElementById("capMode").addEventListener("change", (e) => {
-        capState.mode = e.target.value;
+        capState.mode = e.target.value === "fixed" ? "fixed" : "compound";
         renderCapitalUI();
       });
 
       document.getElementById("capSessionStart").addEventListener("input", (e) => {
         const val = parseFloat(e.target.value);
-        if (!isNaN(val) && val > 0) {
+        if (Number.isFinite(val) && val > 0) {
           capState.sessionStart = val;
           if (capState.dayWins === 0 && capState.dayLosses === 0) {
             capState.currentBalance = val;
@@ -1759,7 +2052,7 @@
 
       document.getElementById("capPayout").addEventListener("input", (e) => {
         const val = parseFloat(e.target.value);
-        if (!isNaN(val) && val > 0) {
+        if (Number.isFinite(val) && val > 0) {
           capState.payout = val;
           renderCapitalUI();
         }
@@ -1767,7 +2060,7 @@
 
       document.getElementById("capRisk").addEventListener("input", (e) => {
         const val = parseFloat(e.target.value);
-        if (!isNaN(val) && val > 0) {
+        if (Number.isFinite(val) && val > 0) {
           capState.risk = val;
           renderCapitalUI();
         }
@@ -1775,7 +2068,7 @@
 
       document.getElementById("capInitialCapital").addEventListener("input", (e) => {
         const val = parseFloat(e.target.value);
-        if (!isNaN(val) && val > 0) {
+        if (Number.isFinite(val) && val > 0) {
           capState.initialCapital = val;
           renderCapitalUI();
         }
@@ -1825,7 +2118,7 @@
       renderCapitalUI();
 
       // ==========================================
-      // وحدة الرادار التلقائي المحمي (6 ساعات + إعادة مزامنة تلقائية مع السيرفر)
+      // وحدة الرادار التلقائي المحمي (يعمل فقط 10:00 ص – 10:00 م + نافذة إغلاق دقيقة 6–45ث)
       // ==========================================
       const apBtn = document.getElementById("ap-toggle-btn");
       const apStateText = document.getElementById("ap-state-text");
@@ -1833,16 +2126,23 @@
       const apToastEl = document.getElementById("ap-toast");
 
       let isAutoActive = false;
-      let remainingSec = 0;
+      let apExpiresAtMs = 0;
       let apTickInterval = null;
+      let apWorker = null;
       let lastScannedCandleKey = "";
       let networkFailCount = 0;
       let isAutoScanning = false;
 
+      function getRemainingSec() {
+        if (!isAutoActive || apExpiresAtMs <= 0) return 0;
+        return Math.max(0, Math.ceil((apExpiresAtMs - Date.now()) / 1000));
+      }
+
       function formatApTime(sec) {
-        const h = String(Math.floor(sec / 3600)).padStart(2, "0");
-        const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
-        const s = String(sec % 60).padStart(2, "0");
+        const safe = Math.max(0, Math.floor(sec));
+        const h = String(Math.floor(safe / 3600)).padStart(2, "0");
+        const m = String(Math.floor((safe % 3600) / 60)).padStart(2, "0");
+        const s = String(safe % 60).padStart(2, "0");
         return `${h}:${m}:${s}`;
       }
 
@@ -1851,52 +2151,79 @@
         apToastEl.innerHTML = html;
         apToastEl.style.display = "block";
         clearTimeout(apToastEl._t);
-        apToastEl._t = setTimeout(() => { apToastEl.style.display = "none"; }, 12000);
+        apToastEl._t = setTimeout(() => { apToastEl.style.display = "none"; }, 14000);
       }
 
       function renderApUI() {
+        const rem = getRemainingSec();
         if (isAutoActive) {
           apBtn.classList.add("active");
           apBtn.textContent = "🟢 الرادار التلقائي: مفعّل";
-          apStateText.textContent = lastAutoScanStamp
-            ? `آخر فحص: ${lastAutoScanStamp} (19/19)`
-            : "يفحص 19/19 زوجاً عند إغلاق كل شمعة";
-          apTimerEl.textContent = `متبقي: ${formatApTime(remainingSec)}`;
+          if (!isWithinGazaTradingHours()) {
+            apStateText.textContent = "خارج ساعات العمل (يعمل 10 ص – 10 م)";
+          } else {
+            apStateText.textContent = lastAutoScanStamp
+              ? `آخر فحص: ${lastAutoScanStamp} (19/19)`
+              : "يفحص 19/19 زوجاً عند إغلاق كل شمعة";
+          }
+          apTimerEl.textContent = `متبقي: ${formatApTime(rem)}`;
         } else {
           apBtn.classList.remove("active");
           apBtn.textContent = "🤖 الرادار التلقائي: متوقف";
-          apStateText.textContent = "إيقاف تلقائي بعد 6 ساعات";
+          apStateText.textContent = "يعمل 10:00 ص – 10:00 م (6 ساعات)";
           apTimerEl.textContent = "00:00:00";
+        }
+      }
+
+      function stopApTimerEngine() {
+        if (apTickInterval) {
+          clearInterval(apTickInterval);
+          apTickInterval = null;
+        }
+        if (apWorker) {
+          try { apWorker.terminate(); } catch (_) {}
+          apWorker = null;
         }
       }
 
       async function stopAutoPilot(reasonMsg) {
         isAutoActive = false;
-        remainingSec = 0;
-        if (apTickInterval) { clearInterval(apTickInterval); apTickInterval = null; }
+        apExpiresAtMs = 0;
+        stopApTimerEngine();
         renderApUI();
         try { await fetch("/api/autopilot/stop", { method: "POST" }); } catch (_) {}
-        if (reasonMsg) showApToast(reasonMsg, "#f59e0b");
+        if (reasonMsg) showApToast(escapeHtml(reasonMsg), "#f59e0b");
       }
 
       async function runAutoScan() {
         if (!isAutoActive || isAutoScanning) return;
+        if (!isWithinGazaTradingHours()) {
+          renderApUI();
+          return;
+        }
         isAutoScanning = true;
         document.getElementById("scanResults").innerHTML =
-          `<div style="color:var(--gold);text-align:center;">🔍 جارٍ الفحص التلقائي الآن (${currentTimeframe} — 19/19)...</div>`;
+          `<div style="color:var(--gold);text-align:center;">🔍 جارٍ الفحص التلقائي الآن (${escapeHtml(currentTimeframe)} — 19/19)...</div>`;
+
+        const controller = new AbortController();
+        const timerId = setTimeout(() => controller.abort(), 45000);
+
         try {
           const url = `/api/scan?mode=auto&timeframe=${encodeURIComponent(currentTimeframe)}&strategy=${encodeURIComponent(currentStrategy)}`;
-          let resp = await fetch(url);
+          let resp = await fetch(url, { signal: controller.signal });
           if (!resp.ok) throw new Error("Network error");
           let data = await resp.json();
           networkFailCount = 0;
 
-          // إذا أعاد السيرفر التشغيل في الخلفية وما زال وقت الجلسة سارياً، أعد تفعيل الرادار تلقائياً
-          if (data.auto_stopped && remainingSec > 60) {
-            await fetch("/api/autopilot/start", { method: "POST" }).catch(() => {});
-            resp = await fetch(url);
-            data = await resp.json();
+          if (data.auto_stopped && getRemainingSec() > 60) {
+            const restartResp = await fetch("/api/autopilot/start", { method: "POST", signal: controller.signal }).catch(() => null);
+            if (restartResp && restartResp.ok) {
+              resp = await fetch(url, { signal: controller.signal });
+              if (resp.ok) data = await resp.json();
+            }
           }
+
+          clearTimeout(timerId);
 
           if (data.auto_stopped) {
             await stopAutoPilot("⏱️ توقف الرادار تلقائياً بعد انتهاء الـ 6 ساعات.");
@@ -1912,17 +2239,21 @@
             const first = data.confirmed[0];
             currentSymbol = first.symbol;
             pairSelect.value = currentSymbol;
+            lastFittedKey = "";
             updateHeaderTitles();
             connectFinnhub(currentSymbol);
             if (toggles.tv) loadTradingView();
             analyzeCurrentPair(true);
 
-            const items = data.confirmed.map(c =>
-              `<div>${c.signal === "CALL" ? "🟢" : "🔴"} <b>${c.symbol}</b> (${c.signal}) — ثقة ${c.confidence}%</div>`
-            ).join("");
-            showApToast(`<b>🎯 فرص مؤكدة الآن (${currentTimeframe}):</b><br>${items}`, "#10b981");
+            const items = data.confirmed.map(c => {
+              const sTxt = c.strategy_name ? ` — <span style="color:#fde68a">${escapeHtml(c.strategy_name)}</span>` : "";
+              const eTxt = c.expiry ? ` (${escapeHtml(c.expiry)})` : "";
+              return `<div>${c.signal === "CALL" ? "🟢" : "🔴"} <b>${escapeHtml(c.symbol)}</b> (${escapeHtml(c.signal)}) — ثقة ${escapeHtml(c.confidence)}%${sTxt}${eTxt}</div>`;
+            }).join("");
+            showApToast(`<b>🎯 فرص مؤكدة الآن (${escapeHtml(currentTimeframe)}):</b><br>${items}`, "#10b981");
           }
         } catch (_) {
+          clearTimeout(timerId);
           networkFailCount += 1;
           if (networkFailCount >= 2) {
             await stopAutoPilot("⚠️ تم إيقاف الرادار تلقائياً بسبب انقطاع الاتصال بالإنترنت.");
@@ -1934,40 +2265,56 @@
 
       function checkCandleCloseAndScan() {
         if (!isAutoActive) return;
-        const now = new Date();
-        const stepMin = currentTimeframe === "1M" ? 1 : currentTimeframe === "5M" ? 5 : currentTimeframe === "1H" ? 60 : 15;
-        const m = now.getMinutes();
-        const s = now.getSeconds();
-        const bucketMin = m - (m % stepMin);
-        const candleKey = `${currentTimeframe}:${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${now.getHours()}:${bucketMin}`;
+        if (!isWithinGazaTradingHours()) return;
+        const nowMs = Date.now();
+        const stepSec = currentTimeframe === "1M" ? 60 : currentTimeframe === "5M" ? 300 : currentTimeframe === "1H" ? 3600 : 900;
+        const stepMs = stepSec * 1000;
+        const elapsedInBucketSec = (nowMs % stepMs) / 1000;
+        const candleKey = getCurrentCandleBucketKey(currentTimeframe, nowMs);
 
-        if (m % stepMin === 0 && s >= 3 && s <= 50 && lastScannedCandleKey !== candleKey) {
+        // نافذة دخول دقيقة: من الثانية 6 (بعد نشر Twelve Data للإغلاق) وحتى الثانية 45 فقط لمنع الدخول المتأخر
+        if (elapsedInBucketSec >= 6 && elapsedInBucketSec <= 45 && lastScannedCandleKey !== candleKey) {
           lastScannedCandleKey = candleKey;
           runAutoScan();
         }
       }
 
+      function onApTick() {
+        if (!isAutoActive) return;
+        if (getRemainingSec() <= 0) {
+          stopAutoPilot("⏱️ انتهت مدة الـ 6 ساعات — تم إيقاف الرادار التلقائي لحماية الرصيد.");
+          return;
+        }
+        renderApUI();
+        checkCandleCloseAndScan();
+      }
+
       function startApLoop() {
-        if (apTickInterval) clearInterval(apTickInterval);
-        apTickInterval = setInterval(() => {
-          if (!isAutoActive) return;
-          remainingSec -= 1;
-          if (remainingSec <= 0) {
-            stopAutoPilot("⏱️ انتهت مدة الـ 6 ساعات — تم إيقاف الرادار التلقائي لحماية الرصيد.");
-            return;
-          }
-          renderApUI();
-          checkCandleCloseAndScan();
-        }, 1000);
+        stopApTimerEngine();
+        try {
+          const workerCode = "setInterval(function(){ postMessage(1); }, 1000);";
+          const blob = new Blob([workerCode], { type: "application/javascript" });
+          const blobUrl = URL.createObjectURL(blob);
+          apWorker = new Worker(blobUrl);
+          URL.revokeObjectURL(blobUrl);
+          apWorker.onmessage = onApTick;
+          apWorker.onerror = () => {
+            stopApTimerEngine();
+            apTickInterval = setInterval(onApTick, 1000);
+          };
+        } catch (_) {
+          apTickInterval = setInterval(onApTick, 1000);
+        }
       }
 
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden && isAutoActive) {
-          checkCandleCloseAndScan();
+          onApTick();
         }
       });
 
       apBtn.addEventListener("click", async () => {
+        unlockAudioContext();
         if (isAutoActive) {
           await stopAutoPilot("🛑 تم إيقاف الرادار التلقائي يدوياً.");
         } else {
@@ -1976,11 +2323,13 @@
             const data = await resp.json();
             if (data.ok) {
               isAutoActive = true;
-              remainingSec = data.remaining_seconds || 21600;
+              const remSec = Number(data.remaining_seconds) || 21600;
+              apExpiresAtMs = Date.now() + remSec * 1000;
               networkFailCount = 0;
+              lastScannedCandleKey = getCurrentCandleBucketKey(currentTimeframe, Date.now());
               renderApUI();
               startApLoop();
-              showApToast("✅ تم تفعيل الرادار التلقائي لمدة 6 ساعات (يفحص 19/19 زوجاً تلقائياً عند إغلاق كل شمعة).", "#10b981");
+              showApToast("✅ تم تفعيل الرادار التلقائي (يعمل من 10:00 ص إلى 10:00 م بتوقيت غزة ويفحص فور إغلاق كل شمعة).", "#10b981");
             }
           } catch (_) {
             showApToast("⚠️ تعذر الاتصال بالسيرفر لتفعيل الرادار.", "#ef4444");
@@ -1991,15 +2340,17 @@
       fetch("/api/autopilot/status")
         .then(r => r.json())
         .then(data => {
-          if (data.ok && data.active && data.remaining_seconds > 0) {
+          if (data.ok && data.active && Number(data.remaining_seconds) > 0) {
             isAutoActive = true;
-            remainingSec = data.remaining_seconds;
+            apExpiresAtMs = Date.now() + Number(data.remaining_seconds) * 1000;
+            lastScannedCandleKey = getCurrentCandleBucketKey(currentTimeframe, Date.now());
             renderApUI();
             startApLoop();
           }
         })
         .catch(() => {});
 
+      syncChartTogglesToStrategy(currentStrategy, currentTimeframe);
       analyzeCurrentPair();
     })();
   </script>
