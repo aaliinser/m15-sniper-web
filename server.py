@@ -47,13 +47,15 @@ AUTO_PILOT_STATE = {
     "expires_at": 0.0
 }
 
+# كاش ذكي مرتبط بإغلاق الشمعة: يتجدد تلقائياً فور بداية أي شمعة جديدة ويمنع تكرار الطلبات داخل نفس الشمعة
 CACHE_STORE = {}
 CACHE_TTL_BY_TF = {
-    "1M": 15,
-    "5M": 25,
-    "15M": 45,
-    "1H": 60
+    "1M": 55,
+    "5M": 290,
+    "15M": 890,
+    "1H": 3590
 }
+STALE_MAX_AGE_SECONDS = 900
 
 thread_local = threading.local()
 
@@ -62,7 +64,7 @@ def get_http_session():
         s = requests.Session()
         adapter = HTTPAdapter(pool_connections=12, pool_maxsize=12)
         s.mount("https://", adapter)
-        s.headers.update({"User-Agent": "M15-Sniper-PRO/9.4-LiveChartScan"})
+        s.headers.update({"User-Agent": "M15-Sniper-PRO/10.1-FullAudit"})
         thread_local.session = s
     return thread_local.session
 
@@ -88,7 +90,6 @@ TIMEFRAME_SECONDS = {
     "1H": 3600
 }
 
-# تخفيف خفيف ومدروس للساعات وعتبات المؤشرات
 CALM_HOURS_V1 = {22, 23, 0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14}
 ALLOWED_HOURS_S3 = {22, 23, 0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14}
 
@@ -112,10 +113,10 @@ STRATEGY_META = {
         "indicators_desc": "BB(15, 2.0) + RSI(14) + ADX(14) | بدون JPY"
     },
     "4": {
-        "name": "F4_Z2.5_R14_25",
+        "name": "F4_Z2.15_R14_30",
         "timeframe": "5M",
         "expiry": "5د",
-        "indicators_desc": "Z-Score(20, ±2.25) + BB(20, 2.0) + RSI(14) + ADX(14)"
+        "indicators_desc": "Z-Score(20, ±2.15) + BB(20, 2.0) + RSI(14) + ADX(14)"
     },
     "5": {
         "name": "Stochastic Extreme",
@@ -174,8 +175,9 @@ def mark_key_cooldown(idx, seconds=55.0):
         key_cooldowns[idx] = time.time() + seconds
 
 def cleanup_cache(now_ts):
+    # الإبقاء على البيانات المخزنة حتى 15 دقيقة كاحتياطي عند ضغط المفاتيح
     with cache_lock:
-        expired = [k for k, (ts, ttl, _) in CACHE_STORE.items() if now_ts - ts >= ttl]
+        expired = [k for k, (ts, _, _) in CACHE_STORE.items() if (now_ts - ts) >= STALE_MAX_AGE_SECONDS]
         for k in expired:
             CACHE_STORE.pop(k, None)
 
@@ -190,14 +192,14 @@ def check_autopilot_state():
         return active, remaining
 
 # ==========================================
-# 2. Fetch Candles (Smart Candle-Boundary Cache + Fallback)
+# 2. Fetch Candles (Candle-Boundary Cache + Active Stale Fallback)
 # ==========================================
 def fetch_candles(symbol, timeframe="15M", outputsize=260):
     symbol = normalize_symbol(symbol)
     tf_upper = str(timeframe or "15M").strip().upper()
     interval = TIMEFRAME_MAP.get(tf_upper, "15min")
     tf_sec = TIMEFRAME_SECONDS.get(tf_upper, 900)
-    ttl = CACHE_TTL_BY_TF.get(tf_upper, 45)
+    ttl = CACHE_TTL_BY_TF.get(tf_upper, 290)
     cache_key = f"{symbol}_{interval}"
     now = time.time()
 
@@ -264,7 +266,7 @@ def fetch_candles(symbol, timeframe="15M", outputsize=260):
         except Exception:
             last_error = "انقطع الاتصال المؤقت بالسيرفر — أعد المحاولة بعد ثوانٍ."
 
-    # إذا نفدت حصص المفاتيح في هذه اللحظة، استخدم أحدث بيانات مخزنة للزوج إن وُجدت
+    # استرجاع أحدث شموع مخزنة للزوج عند انشغال المفاتيح
     with cache_lock:
         if cache_key in CACHE_STORE:
             _, _, stale_df = CACHE_STORE[cache_key]
@@ -535,17 +537,20 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe):
             return "PUT", f"[S3_Calm_Plus_Day | انتهاء 30د] تشبع RSI14={r14:.1f} وإغلاق >= BB(15,2.0) | ADX={adx:.1f}", conf
         return "WAIT", f"[S3_Calm_Plus_Day | انتهاء 30د] مراقبة RSI14 ({r14:.1f}) مع BB(15,2.0) | ADX={adx:.1f}", 0
 
+    # ==========================================
+    # Strategy 4: F4 (فريم 5M -> انتهاء 5د) — معايرة متوازنة لالتقاط الارتدادات الفعلية
+    # ==========================================
     if strategy_id == "4":
-        if adx >= 25.0:
-            return "WAIT", f"[F4_Z2.25_R14_25 | فريم 5M / انتهاء 5د] السوق ترندي (ADX={adx:.1f} >= 25).", 0
+        if adx >= 27.0:
+            return "WAIT", f"[F4_Z2.15_R14_30 | فريم 5M / انتهاء 5د] السوق ترندي (ADX={adx:.1f} >= 27).", 0
 
-        if close_p < open_p and z20 < -2.25 and r14 < 25.0:
+        if close_p < open_p and z20 < -2.15 and r14 <= 30.0:
             conf = _calc_dynamic_confidence(58, r14, adx, z20, is_call=True)
-            return "CALL", f"[F4_Z2.25_R14_25 | انتهاء 5د] انحراف Z={z20:.2f} + RSI14={r14:.1f} + ADX={adx:.1f}", conf
-        if close_p > open_p and z20 > 2.25 and r14 > 75.0:
+            return "CALL", f"[F4_Z2.15_R14_30 | انتهاء 5د] انحراف Z={z20:.2f} + RSI14={r14:.1f} + ADX={adx:.1f}", conf
+        if close_p > open_p and z20 > 2.15 and r14 >= 70.0:
             conf = _calc_dynamic_confidence(58, r14, adx, z20, is_call=False)
-            return "PUT", f"[F4_Z2.25_R14_25 | انتهاء 5د] انحراف Z={z20:.2f} + RSI14={r14:.1f} + ADX={adx:.1f}", conf
-        return "WAIT", f"[F4_Z2.25_R14_25 | انتهاء 5د] مراقبة Z-Score ({z20:.2f}) + RSI14 ({r14:.1f}) | ADX={adx:.1f}", 0
+            return "PUT", f"[F4_Z2.15_R14_30 | انتهاء 5د] انحراف Z={z20:.2f} + RSI14={r14:.1f} + ADX={adx:.1f}", conf
+        return "WAIT", f"[F4_Z2.15_R14_30 | انتهاء 5د] مراقبة Z-Score ({z20:.2f}) + RSI14 ({r14:.1f}) | ADX={adx:.1f}", 0
 
     if strategy_id == "5":
         k_curr = float(c["stoch_k"])
@@ -784,7 +789,7 @@ def index():
 @app.get("/analyze")
 def api_analyze(
     symbol: str = Query(default="AUD/JPY"),
-    timeframe: str = Query(default="15M"),
+    timeframe: str = Query(default="5M"),
     strategy: str = Query(default="0")
 ):
     sym = normalize_symbol(symbol)
@@ -808,7 +813,10 @@ def api_analyze(
     candles = []
     for _, row in chart_df.iterrows():
         local_dt = row["open_dt_utc"].to_pydatetime().astimezone(DISPLAY_TZ)
+        # طابع زمني محلي دقيق لمحور الوقت في الشارت
+        local_epoch = int(row["open_ts"] + local_dt.utcoffset().total_seconds())
         candles.append({
+            "ts": local_epoch,
             "time": local_dt.strftime("%H:%M"),
             "open": round(float(row["open"]), decimals),
             "high": round(float(row["high"]), decimals),
@@ -831,7 +839,7 @@ def api_analyze(
 @app.get("/api/scan")
 @app.get("/scan")
 def api_scan(
-    timeframe: str = Query(default="15M"),
+    timeframe: str = Query(default="5M"),
     strategy: str = Query(default="0"),
     mode: str = Query(default="manual")
 ):
