@@ -534,6 +534,12 @@
       display: block;
     }
 
+    #fallbackCanvas {
+      width: 100%;
+      height: 100%;
+      display: none;
+    }
+
     #tvContainer {
       width: 100%;
       height: 100%;
@@ -732,7 +738,7 @@
             <option value="1">1. v1 A+ الأساسية (15M ← انتهاء 15د)</option>
             <option value="2">2. V1_Original (15M ← انتهاء 30د | بدون JPY)</option>
             <option value="3">3. S3_Calm_Plus_Day (15M ← انتهاء 30د | بدون JPY)</option>
-            <option value="4">4. F4_Z2.5_R14_25 (5M ← انتهاء 5د)</option>
+            <option value="4">4. F4_Z2.15_R14_30 (5M ← انتهاء 5د)</option>
             <option value="5">5. Stochastic Extreme (1H / 9,5)</option>
             <option value="6">6. v5.3 الدفاعية (15M ← BB 2.3 + حظر ليلي)</option>
           </select>
@@ -906,6 +912,7 @@
 
       <div class="chart-container">
         <div id="lwContainer"></div>
+        <canvas id="fallbackCanvas"></canvas>
         <div id="tvContainer"></div>
       </div>
 
@@ -956,7 +963,6 @@
       let lastAutoScanStamp = "";
       let isManualScanning = false;
 
-      // شارت TradingView Lightweight الاحترافي هو الافتراضي (مع خطوط الدعم والمقاومة السميكة)
       const toggles = { ema: true, bb: true, fib: false, sr: true, tv: false };
 
       let lwChart = null;
@@ -979,7 +985,7 @@
 
       function initLightweightChart() {
         const container = document.getElementById("lwContainer");
-        if (typeof LightweightCharts === "undefined") return;
+        if (typeof LightweightCharts === "undefined") return false;
         if (lwChart) {
           lwChart.remove();
           lwChart = null;
@@ -1045,6 +1051,7 @@
         });
 
         lwPriceLines = [];
+        return true;
       }
 
       function clearLwPriceLines() {
@@ -1055,20 +1062,101 @@
         lwPriceLines = [];
       }
 
+      function drawFallbackCanvas() {
+        if (!lastChartData || !Array.isArray(lastChartData.candles) || !lastChartData.candles.length) return;
+        const lwEl = document.getElementById("lwContainer");
+        const canvas = document.getElementById("fallbackCanvas");
+        lwEl.style.display = "none";
+        canvas.style.display = "block";
+
+        const rect = canvas.parentElement.getBoundingClientRect();
+        canvas.width = rect.width;
+        canvas.height = rect.height;
+        const ctx = canvas.getContext("2d");
+        const w = canvas.width;
+        const h = canvas.height;
+
+        ctx.fillStyle = "#0b0f19";
+        ctx.fillRect(0, 0, w, h);
+
+        const candles = lastChartData.candles;
+        const analysis = lastChartData.analysis || {};
+        const dec = currentSymbol.includes("JPY") ? 3 : 5;
+        const padL = 16, padR = 76, padT = 24, padB = 26;
+        const plotW = w - padL - padR;
+        const plotH = h - padT - padB;
+
+        let minP = Infinity, maxP = -Infinity;
+        candles.forEach(c => {
+          minP = Math.min(minP, c.low);
+          maxP = Math.max(maxP, c.high);
+        });
+        if (toggles.sr) {
+          (analysis.resistances || []).forEach(r => { if (typeof r.price === "number") { minP = Math.min(minP, r.price); maxP = Math.max(maxP, r.price); } });
+          (analysis.supports || []).forEach(s => { if (typeof s.price === "number") { minP = Math.min(minP, s.price); maxP = Math.max(maxP, s.price); } });
+        }
+        const pad = Math.max((maxP - minP) * 0.06, 1e-6);
+        minP -= pad;
+        maxP += pad;
+        const range = maxP - minP;
+        const yOf = (p) => padT + ((maxP - p) / range) * plotH;
+
+        const stepX = plotW / candles.length;
+        const bodyW = Math.max(2.5, stepX * 0.62);
+
+        candles.forEach((c, i) => {
+          const x = padL + i * stepX + stepX / 2;
+          const color = c.close >= c.open ? "#10b981" : "#ef4444";
+          ctx.strokeStyle = color;
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.moveTo(x, yOf(c.high));
+          ctx.lineTo(x, yOf(c.low));
+          ctx.stroke();
+          const top = Math.min(yOf(c.open), yOf(c.close));
+          const ht = Math.max(1.5, Math.abs(yOf(c.close) - yOf(c.open)));
+          ctx.fillRect(x - bodyW / 2, top, bodyW, ht);
+        });
+
+        if (toggles.sr) {
+          (analysis.resistances || []).forEach((r, idx) => {
+            const y = yOf(r.price);
+            ctx.strokeStyle = "#ef4444";
+            ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+            ctx.fillStyle = "#ef4444";
+            ctx.font = "bold 11px monospace";
+            ctx.fillText(`R${idx + 1}: ${Number(r.price).toFixed(dec)}`, w - padR + 4, y + 4);
+          });
+          (analysis.supports || []).forEach((s, idx) => {
+            const y = yOf(s.price);
+            ctx.strokeStyle = "#10b981";
+            ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+            ctx.fillStyle = "#10b981";
+            ctx.font = "bold 11px monospace";
+            ctx.fillText(`S${idx + 1}: ${Number(s.price).toFixed(dec)}`, w - padR + 4, y + 4);
+          });
+        }
+      }
+
       function renderLightweightChart() {
         if (toggles.tv || !lastChartData || !Array.isArray(lastChartData.candles) || !lastChartData.candles.length) return;
-        if (typeof LightweightCharts === "undefined") return;
-
-        initLightweightChart();
+        const ok = initLightweightChart();
+        if (!ok) {
+          drawFallbackCanvas();
+          return;
+        }
+        document.getElementById("fallbackCanvas").style.display = "none";
+        document.getElementById("lwContainer").style.display = "block";
 
         const tfSecMap = { "1M": 60, "5M": 300, "15M": 900, "1H": 3600 };
         const stepSec = tfSecMap[currentTimeframe] || 300;
         const candles = lastChartData.candles;
         const nowSec = Math.floor(Date.now() / 1000);
-        // محاذاة آخر شمعة مغلقة مع توقيت غزة (+2 ساعة للعرض على محور الوقت)
         const lastClosedUtc = Math.floor(nowSec / stepSec) * stepSec - stepSec;
         const tzOffsetSec = 2 * 3600;
-        const startTs = lastClosedUtc - (candles.length - 1) * stepSec + tzOffsetSec;
+        const fallbackStartTs = lastClosedUtc - (candles.length - 1) * stepSec + tzOffsetSec;
 
         const candlePoints = [];
         const bbUpPoints = [];
@@ -1076,7 +1164,7 @@
         const emaPoints = [];
 
         candles.forEach((c, idx) => {
-          const ts = startTs + idx * stepSec;
+          const ts = (typeof c.ts === "number" && c.ts > 0) ? c.ts : (fallbackStartTs + idx * stepSec);
           candlePoints.push({
             time: ts,
             open: Number(c.open),
@@ -1097,7 +1185,6 @@
         clearLwPriceLines();
         const analysis = lastChartData.analysis || {};
 
-        // خطوط المقاومة باللون الأحمر العريض
         if (toggles.sr) {
           (analysis.resistances || []).forEach((r, idx) => {
             if (typeof r.price !== "number") return;
@@ -1112,7 +1199,6 @@
             lwPriceLines.push(pl);
           });
 
-          // خطوط الدعم باللون الأخضر العريض
           (analysis.supports || []).forEach((s, idx) => {
             if (typeof s.price !== "number") return;
             const pl = lwCandleSeries.createPriceLine({
@@ -1127,7 +1213,6 @@
           });
         }
 
-        // خطوط فيبوناتشي (اختيارية)
         if (toggles.fib && analysis.fib) {
           Object.entries(analysis.fib).forEach(([k, val]) => {
             if (typeof val !== "number") return;
@@ -1283,6 +1368,7 @@
           if (ind === "tv") {
             document.getElementById("tvContainer").style.display = toggles.tv ? "block" : "none";
             document.getElementById("lwContainer").style.display = toggles.tv ? "none" : "block";
+            document.getElementById("fallbackCanvas").style.display = "none";
             if (toggles.tv) loadTradingView();
             else renderLightweightChart();
           } else if (!toggles.tv) {
@@ -1295,6 +1381,8 @@
         if (!toggles.tv && lwChart) {
           const c = document.getElementById("lwContainer");
           lwChart.applyOptions({ width: c.clientWidth, height: c.clientHeight });
+        } else if (!toggles.tv && typeof LightweightCharts === "undefined") {
+          drawFallbackCanvas();
         }
       });
 
@@ -1527,11 +1615,11 @@
         }
         const nowTime = new Date().toLocaleTimeString("en-GB", { hour12: false });
         const modeBadge = isAuto ? `رادار تلقائي — آخر فحص: <b>${nowTime}</b>` : `فحص يدوي — <b>${nowTime}</b>`;
-        let warnHtml = "";
-        if (data.rate_limited && data.scanned < data.total) {
-          warnHtml = `<div style="color:var(--gold);font-size:11px;margin-bottom:6px;">⚠️ وصلت بعض المفاتيح للحد المؤقت (24 طلب/دقيقة) — تم فحص ${data.scanned} من ${data.total}.</div>`;
+        let noteHtml = "";
+        if (data.note) {
+          noteHtml = `<div style="color:var(--gold);font-size:11px;margin-bottom:6px;">⚠️ ${data.note}</div>`;
         }
-        let html = `<div style="color:var(--text-muted);margin-bottom:8px;line-height:1.5;">${modeBadge}<br>تم فحص <b>${data.scanned}/${data.total}</b> زوجاً</div>${warnHtml}`;
+        let html = `<div style="color:var(--text-muted);margin-bottom:8px;line-height:1.5;">${modeBadge}<br>تم فحص <b>${data.scanned}/${data.total}</b> زوجاً</div>${noteHtml}`;
         if (data.confirmed && data.confirmed.length > 0) {
           html += `<div style="color:var(--green);font-weight:700;margin-bottom:5px;">🎯 فرص مؤكدة الآن:</div>`;
           data.confirmed.forEach(c => {
@@ -1737,7 +1825,7 @@
       renderCapitalUI();
 
       // ==========================================
-      // وحدة الرادار التلقائي المحمي (6 ساعات)
+      // وحدة الرادار التلقائي المحمي (6 ساعات + إعادة مزامنة تلقائية مع السيرفر)
       // ==========================================
       const apBtn = document.getElementById("ap-toggle-btn");
       const apStateText = document.getElementById("ap-state-text");
@@ -1798,10 +1886,17 @@
           `<div style="color:var(--gold);text-align:center;">🔍 جارٍ الفحص التلقائي الآن (${currentTimeframe} — 19/19)...</div>`;
         try {
           const url = `/api/scan?mode=auto&timeframe=${encodeURIComponent(currentTimeframe)}&strategy=${encodeURIComponent(currentStrategy)}`;
-          const resp = await fetch(url);
+          let resp = await fetch(url);
           if (!resp.ok) throw new Error("Network error");
-          const data = await resp.json();
+          let data = await resp.json();
           networkFailCount = 0;
+
+          // إذا أعاد السيرفر التشغيل في الخلفية وما زال وقت الجلسة سارياً، أعد تفعيل الرادار تلقائياً
+          if (data.auto_stopped && remainingSec > 60) {
+            await fetch("/api/autopilot/start", { method: "POST" }).catch(() => {});
+            resp = await fetch(url);
+            data = await resp.json();
+          }
 
           if (data.auto_stopped) {
             await stopAutoPilot("⏱️ توقف الرادار تلقائياً بعد انتهاء الـ 6 ساعات.");
