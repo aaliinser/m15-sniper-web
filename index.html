@@ -178,7 +178,6 @@
       border-radius: 10px;
       margin-bottom: 12px;
     }
-
     .pair-badge {
       font-family: monospace;
       font-size: 16px;
@@ -346,7 +345,6 @@
       border: 1px solid var(--green);
       color: #34d399;
     }
-
     .signal-box.PUT {
       background: rgba(239, 68, 68, 0.18);
       border: 1px solid var(--red);
@@ -357,6 +355,12 @@
       font-size: 12px;
       color: var(--text-muted);
       line-height: 1.5;
+    }
+
+    .signal-explanation {
+      white-space: pre-line;
+      overflow-wrap: anywhere;
+      text-align: start;
     }
 
     .scan-results {
@@ -533,7 +537,6 @@
       gap: 10px;
       margin-bottom: 10px;
     }
-
     .chart-title {
       font-size: 16px;
       font-weight: 800;
@@ -711,7 +714,6 @@
       background: var(--green);
       color: #052e16;
     }
-
     #ap-status-box {
       display: flex;
       flex-direction: column;
@@ -812,7 +814,6 @@
           <span>⏳ المتبقي لإغلاق الشمعة:</span>
           <span class="countdown-val" id="candleCountdown">--:--</span>
         </div>
-
         <div class="signal-card">
           <div class="live-price-row">
             <span>السعر اللحظي المباشر</span>
@@ -821,6 +822,7 @@
           <div class="signal-strategy-badge" id="signalStrategyBadge">🔎 الاستراتيجية: بانتظار الفحص...</div>
           <div class="signal-box" id="signalBox">بانتظار الفحص...</div>
           <div class="signal-reason" id="signalReason">اضغط على فحص الزوج الحالي أو مسح السوق للبدء.</div>
+          <div class="signal-reason signal-explanation" id="signalExplanation" hidden></div>
         </div>
 
         <div class="scan-results" id="scanResults">
@@ -898,7 +900,6 @@
             <div class="stat-num" id="capProfitNow" style="color:var(--green)">$2.70+</div>
           </div>
         </div>
-
         <div class="action-grid" style="margin-top:10px;margin-bottom:8px;">
           <button type="button" class="btn btn-green" id="addWinBtn">✅ تسجيل ربح</button>
           <button type="button" class="btn btn-red" id="addLossBtn">❌ تسجيل خسارة</button>
@@ -981,7 +982,6 @@
         </div>
       </div>
     </section>
-
   </main>
 
   <div id="ap-toast"></div>
@@ -1202,7 +1202,6 @@
         maxP += pad;
         const range = maxP - minP;
         const yOf = (p) => padT + ((maxP - p) / range) * plotH;
-
         ctx.strokeStyle = "rgba(30, 41, 59, 0.55)";
         ctx.lineWidth = 1;
         for (let i = 0; i <= 5; i++) {
@@ -1302,7 +1301,6 @@
           const bbLowPoints = [];
           const emaPoints = [];
           let lastTs = -1;
-
           candles.forEach((c, idx) => {
             const ts = (typeof c.ts === "number" && Number.isFinite(c.ts) && c.ts > 0)
               ? Math.floor(c.ts)
@@ -1403,7 +1401,6 @@
         }
         return ["BB@tv-basicstudies", "MAExp@tv-basicstudies"];
       }
-
       function loadTradingView() {
         const container = document.getElementById("tvContainer");
         if (!toggles.tv) return;
@@ -1773,7 +1770,6 @@
         srEl.innerHTML = allSr.length > 0
           ? allSr.join("")
           : `<div style="color:var(--text-muted);font-size:12px;">لا توجد مستويات دعم أو مقاومة واضحة حالياً.</div>`;
-
         const quickRes = resArr.map(r => `<span class="chip res">مقاومة: <b>${escapeHtml(r.price)}</b></span>`);
         const quickSup = supArr.map(s => `<span class="chip sup">دعم: <b>${escapeHtml(s.price)}</b></span>`);
         const allQuickSr = [...quickRes, ...quickSup];
@@ -1800,6 +1796,9 @@
         const reqSymbol = currentSymbol;
         const signalBox = document.getElementById("signalBox");
         const signalReason = document.getElementById("signalReason");
+        const signalExplanation = document.getElementById("signalExplanation");
+        signalExplanation.textContent = "";
+        signalExplanation.hidden = true;
         const stratBadge = document.getElementById("signalStrategyBadge");
         signalBox.className = "signal-box";
         signalBox.textContent = "⏳ جارٍ التحليل...";
@@ -1854,6 +1853,10 @@
             signalBox.textContent = "⏸️ انتظار (WAIT)";
           }
           signalReason.textContent = a.reason || "";
+          if (a.explanation) {
+            signalExplanation.textContent = "سبب التوصية: " + a.explanation;
+            signalExplanation.hidden = false;
+          }
 
           renderMarketTabAndFooter(a);
           if (!toggles.tv) renderLightweightChart();
@@ -1924,6 +1927,7 @@
                 <span style="color:var(--gold)">ثقة ${escapeHtml(c.confidence)}%</span>
               </div>
               ${stratLbl ? `<div class="scan-item-strat">${escapeHtml(stratLbl)}</div>` : ""}
+              ${c.explanation ? `<div class="signal-reason signal-explanation">سبب التوصية: ${escapeHtml(c.explanation)}</div>` : ""}
             </div>`;
           });
         } else if (!data.outside_hours) {
@@ -2005,7 +2009,6 @@
           localStorage.setItem(CAP_STORAGE_KEY, JSON.stringify(capState));
         } catch (_) {}
       }
-
       function syncInputsFromState() {
         document.getElementById("capMode").value = capState.mode;
         document.getElementById("capSessionStart").value = capState.sessionStart;
@@ -2182,7 +2185,6 @@
         const s = String(safe % 60).padStart(2, "0");
         return `${h}:${m}:${s}`;
       }
-
       function showApToast(html, borderColor = "#10b981") {
         apToastEl.style.borderColor = borderColor;
         apToastEl.innerHTML = html;
@@ -2282,7 +2284,6 @@
             connectFinnhub(currentSymbol);
             if (toggles.tv) loadTradingView();
             analyzeCurrentPair(true);
-
             const items = data.confirmed.map(c => {
               const sTxt = c.strategy_name ? ` — <span style="color:#fde68a">${escapeHtml(c.strategy_name)}</span>` : "";
               const eTxt = c.expiry ? ` (${escapeHtml(c.expiry)})` : "";
@@ -2374,7 +2375,6 @@
           }
         }
       });
-
       fetch("/api/autopilot/status")
         .then(r => r.json())
         .then(data => {
