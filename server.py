@@ -22,13 +22,15 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 #    TWELVE_DATA_KEYS="key1,key2,key3"
 #    FINNHUB_API_KEY="your_finnhub_key"
 # ==========================================
-# عيّن مفاتيح Twelve Data عبر TWELVE_DATA_KEYS في بيئة تشغيل السيرفر.
-_DEFAULT_TD_KEYS = []
+_DEFAULT_TD_KEYS = [
+    "3db4b82facc84c5a84dd9abc262a5acb",
+    "5d43d790ef114a7994876c0829e9fe4a",
+    "5c929836e14d412182bbc5fce8f61b70"
+]
 _env_td_keys = [k.strip() for k in os.environ.get("TWELVE_DATA_KEYS", "").split(",") if k.strip()]
 TWELVE_DATA_KEYS = _env_td_keys if _env_td_keys else _DEFAULT_TD_KEYS
 
-# عيّن مفتاح Finnhub عبر FINNHUB_API_KEY في بيئة تشغيل السيرفر.
-FINNHUB_API_KEY = os.environ.get("FINNHUB_API_KEY", "").strip()
+FINNHUB_API_KEY = os.environ.get("FINNHUB_API_KEY", "").strip() or "d75bfl9r01qk56kc51dgd75bfl9r01qk56kc51e0"
 
 UTC_TZ = datetime.timezone.utc
 try:
@@ -245,6 +247,7 @@ def check_autopilot_state():
         active = AUTO_PILOT_STATE["active"]
         remaining = max(0, int(AUTO_PILOT_STATE["expires_at"] - now_ts)) if active else 0
         return active, remaining
+
 # ==========================================
 # 2. Fetch Candles (Freshness-Verified Cache — No Silent Stale Signals)
 # ==========================================
@@ -338,6 +341,7 @@ def fetch_candles(symbol, timeframe="5M", outputsize=260, allow_stale=False):
 
         except Exception:
             last_error = "انقطع الاتصال المؤقت بالسيرفر — أعد المحاولة بعد ثوانٍ."
+
     if allow_stale:
         with cache_lock:
             if cache_key in CACHE_STORE:
@@ -429,6 +433,7 @@ def calculate_indicators(closed_df):
     mdi = 100.0 * pd.Series(mdm, index=df.index).ewm(alpha=1.0 / 14.0, min_periods=14, adjust=False).mean() / atr_safe
     dx = 100.0 * (pdi - mdi).abs() / (pdi + mdi).replace(0.0, np.nan)
     df["adx"] = dx.ewm(alpha=1.0 / 14.0, min_periods=14, adjust=False).mean()
+
     lowest_low = low.rolling(window=9, min_periods=9).min()
     highest_high = high.rolling(window=9, min_periods=9).max()
     denom = (highest_high - lowest_low).replace(0.0, np.nan)
@@ -535,6 +540,7 @@ def _calc_dynamic_confidence(base: int, rsi_val: float, adx_val: float, z_val: f
         score += 2.0
 
     return int(max(55, min(78, round(score))))
+
 def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=None):
     """تقييم استراتيجية محددة (1..6) وإرجاع (signal, reason, confidence)."""
     if len(closed_df) < 2:
@@ -608,6 +614,7 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
             conf = _calc_dynamic_confidence(59, r7, adx, z20, is_call=False)
             return "PUT", f"[2. V1_Original | انتهاء {exp_lbl}] شمعة صاعدة فوق BB(20,2.0) + RSI7={r7:.1f} + ADX={adx:.1f}", conf
         return "WAIT", f"[2. V1_Original | انتهاء {exp_lbl}] مراقبة BB(20,2.0) + RSI7 ({r7:.1f}) | ADX={adx:.1f}", 0
+
     # 3. S3_Calm_Plus_Day (تعمل 10:00 ص – 10:00 م | بدون JPY)
     if strategy_id == "3":
         if is_jpy:
@@ -675,90 +682,6 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
         return "WAIT", "[6. v5.3 الدفاعية] بانتظار اختراق BB(15,2.3) بمسافة >= 1.0 نقطة مع EMA200", 0
 
     return "WAIT", "استراتيجية غير معروفة.", 0
-
-def explain_confirmed_signal(closed_df, symbol, strategy_id, signal):
-    """شرح نتيجة مؤكدة من الشموع نفسها، دون إعادة تقييم الإشارة أو تعديل التجميد."""
-    c = closed_df.iloc[-1]
-    prev = closed_df.iloc[-2]
-    is_call = signal == "CALL"
-    dec = get_price_decimals(symbol)
-    close_p = safe_float(c["close"])
-    open_p = safe_float(c["open"])
-    ema = safe_float(c["ema200"], close_p)
-    r14 = safe_float(c["rsi"], 50.0)
-    r7 = safe_float(c["rsi7"], 50.0)
-    adx = safe_float(c["adx"], 50.0)
-    low15 = safe_float(c["bb_lower"], close_p)
-    high15 = safe_float(c["bb_upper"], close_p)
-    side = "فوق" if is_call else "تحت"
-    end = "السفلي" if is_call else "العلوي"
-    candle = "هابطة" if is_call else "صاعدة"
-    reversal = "ارتداد صعودي (CALL)" if is_call else "ارتداد هبوطي (PUT)"
-    close_txt = f"إغلاق الشمعة ({close_p:.{dec}f})"
-
-    if strategy_id == "1":
-        band = low15 if is_call else high15
-        rsi_limit = "42 أو أقل" if is_call else "58 أو أكثر"
-        band_relation = "عند أو تحت" if is_call else "عند أو فوق"
-        atr = safe_float(c["atr"], 0.0)
-        body = abs(close_p - open_p)
-        body_text = (f"جسم الشمعة يعادل {body / atr:.3f} من ATR (الحد 2.2)" if atr > 0.0
-                     else "شرط حجم جسم الشمعة لا يقيّد الإشارة عندما تكون قيمة ATR صفراً أو أقل")
-        return (f"{close_txt} {band_relation} حد بولينجر {end} BB(15, 2.0) ({band:.{dec}f}) "
-                f"وظل {side} EMA200 ({ema:.{dec}f}). RSI14 = {r14:.2f} (المطلوب {rsi_limit})، "
-                f"و{body_text}. هذه الشروط تدعم {reversal} باتجاه فلتر المتوسط.")
-
-    if strategy_id == "2":
-        band_col = "bb20_lower" if is_call else "bb20_upper"
-        band = safe_float(c[band_col], low15 if is_call else high15)
-        rsi_limit = "أقل من 22" if is_call else "أعلى من 78"
-        band_side = "تحت" if is_call else "فوق"
-        return (f"الشمعة {candle} (الافتتاح {open_p:.{dec}f})، و{close_txt} {band_side} حد بولينجر {end} "
-                f"BB(20, 2.0) ({band:.{dec}f}). RSI7 = {r7:.2f} (المطلوب {rsi_limit})، "
-                f"وADX = {adx:.2f} (أقل من 27)، والزوج ليس من أزواج الين. "
-                f"خروج السعر مع التشبّع واجتياز فلتر قوة الاتجاه يدعم {reversal} عكس حركة الشمعة.")
-
-    if strategy_id == "3":
-        band = low15 if is_call else high15
-        rsi_limit = "30 أو أقل" if is_call else "70 أو أكثر"
-        band_relation = "عند أو تحت" if is_call else "عند أو فوق"
-        return (f"{close_txt} {band_relation} حد بولينجر {end} BB(15, 2.0) ({band:.{dec}f})، "
-                f"وRSI14 = {r14:.2f} (المطلوب {rsi_limit}). ADX = {adx:.2f} (أقل من 27)، "
-                f"والزوج ليس من أزواج الين. التشبّع عند الحد مع اجتياز فلتر قوة الاتجاه يدعم {reversal}.")
-
-    if strategy_id == "4":
-        z = safe_float(c["zscore20"], 0.0)
-        z_limit = "−2 أو أقل" if is_call else "+2 أو أكثر"
-        rsi_limit = "32 أو أقل" if is_call else "68 أو أكثر"
-        return (f"الشمعة {candle} (الافتتاح {open_p:.{dec}f}، الإغلاق {close_p:.{dec}f}). "
-                f"Z-Score(20) = {z:.3f} (المطلوب {z_limit})، وRSI14 = {r14:.2f} (المطلوب {rsi_limit})، "
-                f"وADX = {adx:.2f} (أقل من 28). بُعد الإغلاق عن المتوسط مع التشبّع "
-                f"واجتياز فلتر قوة الاتجاه يدعم {reversal} عكس حركة الشمعة.")
-
-    if strategy_id == "5":
-        k_prev = safe_float(prev["stoch_k"], 50.0)
-        d_prev = safe_float(prev["stoch_d"], 50.0)
-        k = safe_float(c["stoch_k"], 50.0)
-        d = safe_float(c["stoch_d"], 50.0)
-        cross = "صعودي" if is_call else "هبوطي"
-        k_limit = "أقل من 10" if is_call else "أعلى من 90"
-        return (f"{close_txt} {side} EMA200 ({ema:.{dec}f}). حصل تقاطع {cross} لـ Stochastic(9, 5): "
-                f"في الشمعة السابقة K = {k_prev:.2f} وD = {d_prev:.2f}، "
-                f"وفي الشمعة الأخيرة K = {k:.2f} وD = {d:.2f}؛ وظل K {k_limit}. "
-                f"التقاطع في منطقة التشبّع وباتجاه فلتر المتوسط يدعم {reversal}.")
-
-    if strategy_id == "6":
-        band_col = "bb_lower_23" if is_call else "bb_upper_23"
-        band = safe_float(c[band_col], low15 if is_call else high15)
-        pip_size = 0.01 if "JPY" in symbol.upper() else 0.0001
-        distance = ((band - close_p) if is_call else (close_p - band)) / pip_size
-        return (f"{close_txt} تجاوز حد بولينجر {end} BB(15, 2.3) ({band:.{dec}f}) "
-                f"بمسافة {distance:.2f} نقطة (المطلوب نقطة واحدة على الأقل)، وظل {side} EMA200 ({ema:.{dec}f}). "
-                f"فلتر التجميد لم يمنع الإشارة؛ إعادة قراءة الشمعة نفسها مسموحة. "
-                f"تجاوز الحد مع بقاء السعر على جهة المتوسط المطلوبة يدعم {reversal}.")
-
-    return ""
-
 
 def get_bb_columns_for_strategy(strategy_id):
     if strategy_id in ("2", "4"):
@@ -847,7 +770,6 @@ def evaluate_strategy(closed_df, live_price, symbol, strategy_id, timeframe="5M"
         return {
             "signal": "WAIT",
             "reason": "بيانات الشموع المغلقة غير كافية لحساب المؤشرات (أقل من 201 شمعة).",
-            "explanation": "",
             "confidence": 0,
             "matched_strategy_id": active_sid,
             "signal_strategy_id": active_sid,
@@ -864,7 +786,6 @@ def evaluate_strategy(closed_df, live_price, symbol, strategy_id, timeframe="5M"
 
     c = closed_df.iloc[-1]
     matched_id = active_sid
-    explanation = ""
 
     if is_stale:
         signal = "WAIT"
@@ -911,18 +832,6 @@ def evaluate_strategy(closed_df, live_price, symbol, strategy_id, timeframe="5M"
                 confidence = min(82, confidence + 3)
             else:
                 signal_strat_name = STRATEGY_META[matched_id]["name"]
-            lead = STRATEGY_META[matched_id]["name"]
-            explanation = (f"الفحص الشامل ({tf}): اختار {lead} بأعلى درجة ثقة قبل التوافق "
-                           f"({max(conf for _, _, _, conf in matched_hits)}%). "
-                           "عند التعادل تُختار أول استراتيجية حسب ترتيب الفحص. "
-                           + explain_confirmed_signal(closed_df, symbol, matched_id, signal))
-            if len(same_dir_ids) > 1:
-                agreeing = [sid for sid in same_dir_ids if sid != matched_id]
-                explanation += (f" توافق الاتجاه: رفع النظام الدرجة بمقدار 3 نقاط بحد أقصى 82% "
-                                f"(النتيجة {confidence}%).")
-                explanation += "\n" + "\n".join(STRATEGY_META[sid]["name"] + ": " +
-                                        explain_confirmed_signal(closed_df, symbol, sid, signal)
-                                        for sid in agreeing)
             snap_id = matched_id
         else:
             signal_strat_name = f"0. الفحص الشامل ({' + '.join(STRATEGY_META[s]['name'] for s in candidate_ids)})"
@@ -933,8 +842,6 @@ def evaluate_strategy(closed_df, live_price, symbol, strategy_id, timeframe="5M"
         signal_strat_name = STRATEGY_META[strategy_id]["name"]
         bb_u_col, bb_l_col = get_bb_columns_for_strategy(strategy_id)
         snap_id = strategy_id
-        if signal in ("CALL", "PUT"):
-            explanation = explain_confirmed_signal(closed_df, symbol, strategy_id, signal)
 
     resistances, supports, fib_levels = detect_sr_and_fib(closed_df, symbol, strategy_id=matched_id, timeframe=tf)
     strat_ind = build_strategy_indicators_snapshot(c, snap_id, tf, decimals)
@@ -942,7 +849,6 @@ def evaluate_strategy(closed_df, live_price, symbol, strategy_id, timeframe="5M"
     return {
         "signal": signal,
         "reason": reason,
-        "explanation": explanation,
         "confidence": int(confidence),
         "matched_strategy_id": matched_id,
         "signal_strategy_id": matched_id,
@@ -1045,6 +951,7 @@ def api_analyze(
     now_local = datetime.datetime.now(DISPLAY_TZ)
     now_offset = now_local.utcoffset()
     fixed_offset_sec = int(now_offset.total_seconds()) if now_offset is not None else 7200
+
     chart_df = closed_df.tail(90).copy()
     candles = []
     last_ts = -1
@@ -1137,7 +1044,6 @@ def api_scan(
                     "signal": res["signal"],
                     "confidence": res["confidence"],
                     "reason": res["reason"],
-                    "explanation": res["explanation"],
                     "price": res["live_price"],
                     "strategy_id": res.get("signal_strategy_id", ""),
                     "strategy_name": res.get("signal_strategy_name", ""),
@@ -1161,6 +1067,7 @@ def api_scan(
         "confirmed": confirmed,
         "note": note_msg
     })
+
 if __name__ == "__main__":
     import uvicorn
     port = int(os.environ.get("PORT", 10000))
