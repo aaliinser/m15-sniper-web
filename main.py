@@ -35,8 +35,6 @@ logger = logging.getLogger(__name__)
 # ==========================================
 _DEFAULT_TD_KEYS = [
     "3db4b82facc84c5a84dd9abc262a5acb",
-    "5d43d790ef114a7994876c0829e9fe4a",
-    "5c929836e14d412182bbc5fce8f61b70",
 ]
 _env_td_keys = [
     k.strip() for k in os.environ.get("TWELVE_DATA_KEYS", "").split(",") if k.strip()
