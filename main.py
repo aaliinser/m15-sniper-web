@@ -34,9 +34,9 @@ logger = logging.getLogger(__name__)
 #    FINNHUB_API_KEY="your_finnhub_key"
 # ==========================================
 _DEFAULT_TD_KEYS = [
-    "",  # PLACEHOLDER: TWELVE_DATA_KEY_1
-    "",  # PLACEHOLDER: TWELVE_DATA_KEY_2
-    "",  # PLACEHOLDER: TWELVE_DATA_KEY_3
+    "3db4b82facc84c5a84dd9abc262a5acb",
+    "5d43d790ef114a7994876c0829e9fe4a",
+    "5c929836e14d412182bbc5fce8f61b70",
 ]
 _env_td_keys = [
     k.strip() for k in os.environ.get("TWELVE_DATA_KEYS", "").split(",") if k.strip()
@@ -45,7 +45,7 @@ TWELVE_DATA_KEYS = _env_td_keys if _env_td_keys else _DEFAULT_TD_KEYS
 
 FINNHUB_API_KEY = (
     os.environ.get("FINNHUB_API_KEY", "").strip()
-    or ""  # PLACEHOLDER: FINNHUB_API_KEY
+    or "d75bfl9r01qk56kc51dgd75bfl9r01qk56kc51e0"
 )
 
 UTC_TZ = datetime.timezone.utc
@@ -388,7 +388,6 @@ def _parse_candles(values, tf_sec, now_ts):
     rows = [row for row in values if isinstance(row, dict)]
     df = pd.DataFrame(rows, columns=columns)
     for col in price_columns:
-        # String conversion rejects bools/lists rather than treating them as prices.
         df[col] = pd.to_numeric(df[col].astype(str), errors="coerce")
     df["open_dt_utc"] = pd.to_datetime(
         df.pop("datetime").astype(str), utc=True, errors="coerce"
@@ -404,7 +403,6 @@ def _parse_candles(values, tf_sec, now_ts):
     )
     df = df.loc[prices_ok].copy()
     df["open_ts"] = [int(ts.timestamp()) for ts in df["open_dt_utc"]]
-    # Drop future/out-of-frame rows rather than inventing a price for them.
     bucket = int(now_ts // tf_sec) * tf_sec
     df = df.loc[
         (df["open_ts"] <= bucket)
@@ -413,7 +411,6 @@ def _parse_candles(values, tf_sec, now_ts):
         & (df["open_dt_utc"].dt.nanosecond == 0)
     ]
     df = df.drop_duplicates(subset=["open_ts", *price_columns])
-    # Identical duplicates are fine; conflicting OHLC for a timestamp is not.
     df = df.drop_duplicates(subset=["open_ts"], keep=False)
     if len(df) < MIN_SOURCE_CANDLES:
         return None
@@ -430,7 +427,6 @@ def fetch_candles(symbol, timeframe="5M", outputsize=260, allow_stale=False):
     df, err, is_stale = fetch_flights.run(
         key, lambda: _fetch_candles_once(symbol, tf, outputsize, allow_stale)
     )
-    # Do not share a mutable DataFrame between waiting callers.
     return (df.copy() if df is not None else None), err, is_stale
 
 
@@ -457,20 +453,16 @@ def _fetch_candles_once(symbol, timeframe, outputsize, allow_stale):
                     return cached_df.copy(), None, False
                 if allow_stale:
                     return cached_df.copy(), None, True
-                # Signal callers always recheck rather than reusing a stale result.
 
         last_error = "مزود البيانات قيّد الطلبات مؤقتاً. أعد المحاولة لاحقاً."
         session = get_http_session()
         attempted = set()
         for _ in TWELVE_DATA_KEYS:
-            # Check backoff after acquiring a slot, and publish it before releasing.
             with upstream_slots:
                 idx = get_available_key_index(time.monotonic(), attempted)
                 if idx is None:
                     break
                 attempted.add(idx)
-                # Use the request start as the confirmation cutoff. An in-flight
-                # response might contain a pre-close snapshot at a candle rollover.
                 requested_at = time.time()
                 try:
                     resp = session.get(
@@ -486,12 +478,10 @@ def _fetch_candles_once(symbol, timeframe, outputsize, allow_stale):
                         allow_redirects=False,
                     )
                 except requests.RequestException:
-                    # Do not log request details or exception strings.
                     logger.warning("مزود البيانات: فشل الاتصال لطلب %s %s", symbol, interval)
                     last_error = "تعذر الاتصال المؤقت بمزود البيانات. أعد المحاولة لاحقاً."
                     break
 
-                # Provider-supplied text is used for classification only, not logged.
                 code = str(resp.status_code)
                 data = None
                 if code in ("200", "429"):
@@ -517,11 +507,8 @@ def _fetch_candles_once(symbol, timeframe, outputsize, allow_stale):
                 if code == "429":
                     delay = retry_after_seconds(resp.headers.get("Retry-After"))
                     if "daily" in message or "for the day" in message or "per day" in message:
-                        # Twelve Data's daily limit resets at midnight UTC.
                         now = time.time()
                         delay = max(delay, 86400 - (now % 86400))
-                    # This configuration does not identify independent quotas.
-                    # Respect the limit across all requests in this worker.
                     mark_provider_backoff(delay)
                     logger.warning("مزود البيانات: حد الطلبات (429) لطلب %s %s", symbol, interval)
                     last_error = "مزود البيانات قيّد الطلبات مؤقتاً. أعد المحاولة لاحقاً."
@@ -544,8 +531,6 @@ def _fetch_candles_once(symbol, timeframe, outputsize, allow_stale):
             expected = expected_closed_open_ts(requested_at, tf_sec)
             closed = df.loc[df["open_ts"] <= expected, "open_ts"]
             is_fresh = not closed.empty and int(closed.iloc[-1]) == expected
-            # A cached in-progress candle is never a confirmed candle, even
-            # if the clock crosses the boundary before the caller uses it.
             df.attrs["closed_bucket_as_fetched"] = expected
             if is_fresh or allow_stale:
                 with cache_lock:
@@ -869,7 +854,6 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
     adx = safe_float(c.get("adx"), 50.0)
     z20 = safe_float(c.get("zscore20"), 0.0)
 
-    # 1. v1 A+ الأساسية المعدّلة: تلاقي BB(20, 2.0) + RSI(14) عند 30 / 70 مع فلتر EMA 200 و ATR
     if strategy_id == "1":
         body_size = abs(close_p - open_p)
         not_blowout = (atr <= 0.0) or (body_size <= 2.2 * atr)
@@ -894,7 +878,6 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
             0,
         )
 
-    # 2. V1_Original
     if strategy_id == "2":
         if is_jpy:
             return (
@@ -929,7 +912,6 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
             0,
         )
 
-    # 3. S3_Calm_Plus_Day
     if strategy_id == "3":
         if is_jpy:
             return (
@@ -964,7 +946,6 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
             0,
         )
 
-    # 4. F4_Z2.0_R14_32
     if strategy_id == "4":
         if adx >= 28.0:
             return (
@@ -993,7 +974,6 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
             0,
         )
 
-    # 5. Stochastic Extreme (1H)
     if strategy_id == "5":
         k_curr = safe_float(c["stoch_k"], 50.0)
         d_curr = safe_float(c["stoch_d"], 50.0)
@@ -1028,7 +1008,6 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
             0,
         )
 
-    # 6. v5.3 الدفاعية
     if strategy_id == "6":
         if not candle_open_ts:
             return "WAIT", "توقيت الشمعة غير متاح للتحقق من تجميد الحماية.", 0
@@ -1038,7 +1017,6 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
         direction = None
         lower_gap = bb23_l - close_p
         upper_gap = close_p - bb23_u
-        # Floating-point subtraction can make one exact pip infinitesimally smaller.
         if close_p > ema200 and (lower_gap >= pip_size or math.isclose(lower_gap, pip_size, abs_tol=1e-12)):
             direction = "CALL"
             pips_out = lower_gap / pip_size
@@ -1049,8 +1027,6 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
             detail = "اختراق علوي BB(15,2.3) بـ {:.1f} نقطة تحت EMA200"
 
         with cooldown_lock:
-            # A candle opened at t is the newest closed candle until t + 2 * frame.
-            # Keep its record until both that window (plus grace) and the timer end.
             wall_ts = time.time()
             expired = [
                 key for key, (opened, until) in PAIR_SIGNAL_COOLDOWN.items()
@@ -1072,7 +1048,6 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
                         f"[6. v5.3 الدفاعية] الزوج في فترة تجميد حماية ({rem} ثانية متبقية).",
                         0,
                     )
-            # Re-reading the same candle must not restart the 15-minute timer.
             if direction and (cd_info is None or candle_open_ts > cd_info[0]):
                 PAIR_SIGNAL_COOLDOWN[cd_key] = (candle_open_ts, now_ts + PAIR_COOLDOWN_SECONDS)
 
@@ -1416,8 +1391,6 @@ def api_scan(
 
     tf_sec = TIMEFRAME_SECONDS[tf]
     scan_bucket = expected_closed_open_ts(time.time(), tf_sec)
-    # Equivalent overlapping scans share one run. Different scans get a clear
-    # per-pair busy result instead of starting a second batch or queuing one.
     result = scan_flights.run(
         (sid, tf, scan_bucket), lambda: _run_scan(sid, tf, scan_bucket, gaza_time_str)
     )
@@ -1426,8 +1399,6 @@ def api_scan(
             {"pair": pair, "error": SCAN_BUSY_REASON} for pair in PAIRS_19
         ])
     if expected_closed_open_ts(time.time(), tf_sec) != scan_bucket:
-        # No matches (nor zero-match successes) from a mixed/expired batch.
-        # Keep genuine provider or evaluation errors visible.
         errors_by_pair = {item["pair"]: item for item in result["errors"]}
         for pair in PAIRS_19:
             errors_by_pair.setdefault(pair, {"pair": pair, "error": SCAN_ROLLOVER_REASON})
