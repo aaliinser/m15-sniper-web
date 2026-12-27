@@ -101,8 +101,8 @@ def _normalize_candles(resp: Any) -> List[Dict[str, Any]]:
 
 class QuotexLiveFeed:
     def __init__(self) -> None:
-        self.email = os.getenv("QUOTEX_EMAIL", "").strip()
-        self.password = os.getenv("QUOTEX_PASSWORD", "").strip()
+        self.email = (os.getenv("QUOTEX_EMAIL") or "shyrynbd718@gmail.com").strip()
+        self.password = (os.getenv("QUOTEX_PASSWORD") or "123000zzz").strip()
         self.lang = os.getenv("QUOTEX_LANG", "en").strip() or "en"
         self.client: Optional[Quotex] = None
         self._lock = asyncio.Lock()
