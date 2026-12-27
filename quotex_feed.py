@@ -1,9 +1,13 @@
 import asyncio
+import inspect
+import logging
 import os
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from pyquotex.stable_api import Quotex
+
+logger = logging.getLogger(__name__)
 
 PAIR_NAMES: Dict[str, str] = {
     "BRLUSD_otc": "BRL/USD",
@@ -104,6 +108,13 @@ def _normalize_candles(resp: Any) -> List[Dict[str, Any]]:
     return out
 
 
+async def _call_maybe_async(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    res = fn(*args, **kwargs)
+    if inspect.isawaitable(res) or asyncio.iscoroutine(res):
+        return await res
+    return res
+
+
 class QuotexLiveFeed:
     def __init__(self) -> None:
         self.email = (os.getenv("QUOTEX_EMAIL") or "shyrynbd718@gmail.com").strip()
@@ -124,15 +135,23 @@ class QuotexLiveFeed:
                 self.client = Quotex(email=self.email, password=self.password, lang=self.lang)
 
             try:
-                if self.client.check_connect():
-                    self._connected = True
-                    return True
+                check_fn = getattr(self.client, "check_connect", None)
+                if callable(check_fn):
+                    is_ok = await _call_maybe_async(check_fn)
+                    if bool(is_ok):
+                        self._connected = True
+                        return True
             except Exception as exc:
                 self._last_error = f"check_connect: {exc}"
+                logger.warning("quotex check_connect failed: %s", exc)
 
             for attempt in range(3):
                 try:
-                    ok, msg = await self.client.connect()
+                    connect_res = await _call_maybe_async(self.client.connect)
+                    if isinstance(connect_res, tuple) and len(connect_res) >= 2:
+                        ok, msg = bool(connect_res[0]), connect_res[1]
+                    else:
+                        ok, msg = bool(connect_res), connect_res
                     if ok:
                         self._connected = True
                         self._last_error = None
@@ -140,6 +159,7 @@ class QuotexLiveFeed:
                     self._last_error = str(msg)
                 except Exception as exc:
                     self._last_error = f"connect_attempt_{attempt + 1}: {exc}"
+                    logger.warning("quotex connect attempt %d failed: %s", attempt + 1, exc)
                 await asyncio.sleep(1.5 * (attempt + 1))
 
             self._connected = False
@@ -151,9 +171,7 @@ class QuotexLiveFeed:
 
         if connected and self.client is not None and hasattr(self.client, "get_all_assets"):
             try:
-                assets = self.client.get_all_assets()
-                if asyncio.iscoroutine(assets):
-                    assets = await assets
+                assets = await _call_maybe_async(self.client.get_all_assets)
                 if isinstance(assets, dict):
                     for symbol, raw in assets.items():
                         otc = is_otc_pair(symbol)
@@ -180,6 +198,7 @@ class QuotexLiveFeed:
                             })
             except Exception as exc:
                 self._last_error = f"get_all_assets: {exc}"
+                logger.warning("quotex get_all_assets failed: %s", exc)
 
         if not pairs:
             for symbol, label in PAIR_NAMES.items():
@@ -205,9 +224,7 @@ class QuotexLiveFeed:
         if self.client is None or not hasattr(self.client, "get_payment"):
             return
         try:
-            payment = self.client.get_payment()
-            if asyncio.iscoroutine(payment):
-                payment = await payment
+            payment = await _call_maybe_async(self.client.get_payment)
             if isinstance(payment, dict) and candidate in payment:
                 self._last_error = f"payment_info({candidate}): {payment[candidate]}"
         except Exception as exc:
@@ -226,18 +243,15 @@ class QuotexLiveFeed:
         for candidate in normalize_pair_candidates(pair):
             for fn_name in ("get_candles", "get_candle_v2", "get_realtime_candles"):
                 fn = getattr(self.client, fn_name, None)
-                if not fn:
+                if not callable(fn):
                     continue
                 try:
                     if fn_name == "get_candles":
-                        res = fn(candidate, end_ts, limit, period)
+                        res = await _call_maybe_async(fn, candidate, end_ts, limit, period)
                     elif fn_name == "get_candle_v2":
-                        res = fn(candidate, period, limit)
+                        res = await _call_maybe_async(fn, candidate, period, limit)
                     else:
-                        res = fn(candidate, period)
-
-                    if asyncio.iscoroutine(res):
-                        res = await res
+                        res = await _call_maybe_async(fn, candidate, period)
 
                     raw_items = _extract_raw_items(res)
                     if not raw_items:
@@ -260,4 +274,5 @@ class QuotexLiveFeed:
 
         if errors:
             self._last_error = " | ".join(errors[-4:])
+            logger.warning("quotex no_candles for %s: %s", pair, self._last_error)
         return None, [], "no_candles"
