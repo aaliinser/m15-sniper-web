@@ -4,3 +4,4 @@ requests
 pandas
 numpy
 git+https://github.com/cleitonleonel/pyquotex.git
+httpx==0.27.2
