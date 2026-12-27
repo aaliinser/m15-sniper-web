@@ -5,6 +5,7 @@ import os
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+import httpx
 from pyquotex.stable_api import Quotex
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,38 @@ PAIR_NAMES: Dict[str, str] = {
     "USDJPY_otc": "USD/JPY",
     "AUDUSD_otc": "AUD/USD",
 }
+
+
+def _install_httpx_reason_phrase_patch() -> None:
+    """ترقيع آمن لتفادي غياب reason_phrase في بعض كائنات الاستجابة."""
+    try:
+        if not hasattr(httpx.Response, "reason_phrase"):
+            @property  # type: ignore[misc]
+            def _reason_phrase(self: Any) -> str:
+                code = getattr(self, "status_code", 0)
+                try:
+                    return httpx.codes.get_reason_phrase(code)
+                except Exception:
+                    return ""
+
+            setattr(httpx.Response, "reason_phrase", _reason_phrase)
+    except Exception as exc:
+        logger.warning("httpx reason_phrase patch skipped: %s", exc)
+
+    try:
+        import requests
+
+        if not hasattr(requests.Response, "reason_phrase"):
+            @property  # type: ignore[misc]
+            def _req_reason_phrase(self: Any) -> str:
+                return getattr(self, "reason", "") or ""
+
+            setattr(requests.Response, "reason_phrase", _req_reason_phrase)
+    except Exception:
+        pass
+
+
+_install_httpx_reason_phrase_patch()
 
 
 def normalize_pair_candidates(pair: str) -> List[str]:
@@ -127,6 +160,7 @@ class QuotexLiveFeed:
 
     async def ensure_connected(self) -> bool:
         async with self._lock:
+            _install_httpx_reason_phrase_patch()
             if not self.email or not self.password:
                 self._last_error = "QUOTEX_EMAIL or QUOTEX_PASSWORD is missing"
                 return False
