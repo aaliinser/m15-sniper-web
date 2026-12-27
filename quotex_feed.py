@@ -39,7 +39,7 @@ def normalize_pair_candidates(pair: str) -> List[str]:
         f"{base}-OTC",
         base,
     ]
-    seen = []
+    seen: List[str] = []
     for c in candidates:
         if c and c not in seen:
             seen.append(c)
@@ -60,20 +60,25 @@ def _ts_seconds(value: Any) -> Optional[int]:
         return None
 
 
-def _normalize_candles(resp: Any) -> List[Dict[str, Any]]:
+def _extract_raw_items(resp: Any) -> List[Any]:
+    """يفحص شكل الاستجابة قبل التطبيع لإخراج قائمة العناصر الخام."""
     if resp is None:
         return []
     if isinstance(resp, dict):
-        for k in ("candles", "data", "result", "values"):
-            if isinstance(resp.get(k), (list, tuple)):
-                items = resp[k]
-                break
-        else:
-            items = []
-    elif isinstance(resp, (list, tuple)):
-        items = resp
-    else:
-        items = []
+        for k in ("candles", "data", "result", "values", "items"):
+            val = resp.get(k)
+            if isinstance(val, (list, tuple)):
+                return list(val)
+        return []
+    if isinstance(resp, (list, tuple)):
+        return list(resp)
+    return []
+
+
+def _normalize_candles(resp: Any) -> List[Dict[str, Any]]:
+    items = _extract_raw_items(resp)
+    if not items:
+        return []
 
     out: List[Dict[str, Any]] = []
     for item in items:
@@ -122,8 +127,8 @@ class QuotexLiveFeed:
                 if self.client.check_connect():
                     self._connected = True
                     return True
-            except Exception:
-                pass
+            except Exception as exc:
+                self._last_error = f"check_connect: {exc}"
 
             for attempt in range(3):
                 try:
@@ -134,7 +139,7 @@ class QuotexLiveFeed:
                         return True
                     self._last_error = str(msg)
                 except Exception as exc:
-                    self._last_error = str(exc)
+                    self._last_error = f"connect_attempt_{attempt + 1}: {exc}"
                 await asyncio.sleep(1.5 * (attempt + 1))
 
             self._connected = False
@@ -174,7 +179,7 @@ class QuotexLiveFeed:
                                 "payout": round(payout, 1),
                             })
             except Exception as exc:
-                self._last_error = str(exc)
+                self._last_error = f"get_all_assets: {exc}"
 
         if not pairs:
             for symbol, label in PAIR_NAMES.items():
@@ -196,6 +201,18 @@ class QuotexLiveFeed:
             "pairs": pairs,
         }
 
+    async def _try_payment_check(self, candidate: str) -> None:
+        if self.client is None or not hasattr(self.client, "get_payment"):
+            return
+        try:
+            payment = self.client.get_payment()
+            if asyncio.iscoroutine(payment):
+                payment = await payment
+            if isinstance(payment, dict) and candidate in payment:
+                self._last_error = f"payment_info({candidate}): {payment[candidate]}"
+        except Exception as exc:
+            self._last_error = f"get_payment({candidate}): {exc}"
+
     async def get_live_price_and_candles(
         self, pair: str, period: int = 60, limit: int = 50
     ) -> Tuple[Optional[float], List[Dict[str, Any]], str]:
@@ -203,9 +220,10 @@ class QuotexLiveFeed:
         if not connected or self.client is None:
             return None, [], "disconnected"
 
-        end_ts = int(time.time())
+        end_ts = int(time.time()) + int(period)
+        errors: List[str] = []
+
         for candidate in normalize_pair_candidates(pair):
-            raw = None
             for fn_name in ("get_candles", "get_candle_v2", "get_realtime_candles"):
                 fn = getattr(self.client, fn_name, None)
                 if not fn:
@@ -217,14 +235,29 @@ class QuotexLiveFeed:
                         res = fn(candidate, period, limit)
                     else:
                         res = fn(candidate, period)
+
                     if asyncio.iscoroutine(res):
                         res = await res
+
+                    raw_items = _extract_raw_items(res)
+                    if not raw_items:
+                        errors.append(f"{fn_name}({candidate}): empty_response({type(res).__name__})")
+                        continue
+
                     candles = _normalize_candles(res)
                     if candles:
                         candles = candles[-limit:]
                         price = candles[-1]["close"]
+                        self._last_error = None
                         return price, candles, candidate
-                except Exception:
+
+                    errors.append(f"{fn_name}({candidate}): unnormalized_items({len(raw_items)})")
+                except Exception as exc:
+                    errors.append(f"{fn_name}({candidate}): {exc}")
                     continue
 
+            await self._try_payment_check(candidate)
+
+        if errors:
+            self._last_error = " | ".join(errors[-4:])
         return None, [], "no_candles"
