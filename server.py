@@ -1,6 +1,7 @@
 import os
 import math
 import time
+import asyncio
 import datetime
 import threading
 from zoneinfo import ZoneInfo
@@ -12,9 +13,31 @@ import pandas as pd
 from fastapi import FastAPI, Query
 from fastapi.responses import FileResponse, JSONResponse
 
+# تكامل اختياري مع quotex_feed.py لسحب أسعار وشموع Quotex (بما فيها OTC)
+ENABLE_QUOTEX_FEED = os.environ.get("ENABLE_QUOTEX_FEED", "0").strip().lower() in ("1", "true", "yes")
+try:
+    from quotex_feed import QuotexLiveFeed as _QuotexLiveFeed
+except Exception:
+    _QuotexLiveFeed = None
+
 app = FastAPI(title="M15 Sniper PRO | Multi-Strategy Engine")
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+_quotex_feed = _QuotexLiveFeed() if (ENABLE_QUOTEX_FEED and _QuotexLiveFeed is not None) else None
+_quotex_loop_lock = threading.Lock()
+_quotex_loop = None
+
+def _run_quotex_coro(coro, timeout=25.0):
+    global _quotex_loop
+    with _quotex_loop_lock:
+        if _quotex_loop is None or _quotex_loop.is_closed():
+            _quotex_loop = asyncio.new_event_loop()
+            t = threading.Thread(target=_quotex_loop.run_forever, daemon=True)
+            t.start()
+        loop = _quotex_loop
+    fut = asyncio.run_coroutine_threadsafe(coro, loop)
+    return fut.result(timeout=timeout)
 
 # ==========================================
 # 1. API Keys & Core Configuration
@@ -163,7 +186,7 @@ def check_trading_hours(now_dt=None):
     local_now = now_dt if now_dt is not None else datetime.datetime.now(DISPLAY_TZ)
     time_str = local_now.strftime("%H:%M")
     if local_now.weekday() >= 5:
-        return False, time_str, f"السوق مغلق (عطلة نهاية الأسبوع) — يعمل البوت من الإثنين للجمعة (10:00 ص – 10:00 م بتوقيت غزة)."
+        return False, time_str, "السوق مغلق (عطلة نهاية الأسبوع) — يعمل البوت من الإثنين للجمعة (10:00 ص – 10:00 م بتوقيت غزة)."
     if not (TRADING_START_HOUR <= local_now.hour < TRADING_END_HOUR):
         return False, time_str, f"خارج ساعات العمل المعتمدة (10:00 صباحاً – 10:00 مساءً بتوقيت غزة | الوقت الآن {time_str})."
     return True, time_str, ""
@@ -252,11 +275,6 @@ def check_autopilot_state():
 # 2. Fetch Candles (Freshness-Verified Cache — No Silent Stale Signals)
 # ==========================================
 def fetch_candles(symbol, timeframe="5M", outputsize=260, allow_stale=False):
-    """
-    Returns (df, error_msg, is_stale).
-    - إذا لم تصل الشمعة المغلقة الأحدث بعد من Twelve Data، يُحفظ الكاش لـ 6 ثوانٍ فقط لمنع التجميد.
-    - عند ضغط المفاتيح: allow_stale=False يمنع إطلاق أي إشارة حية على شموع قديمة.
-    """
     symbol = normalize_symbol(symbol)
     tf_upper = normalize_timeframe(timeframe)
     interval = TIMEFRAME_MAP[tf_upper]
@@ -331,7 +349,6 @@ def fetch_candles(symbol, timeframe="5M", outputsize=260, allow_stale=False):
             expected_last_closed_ts = (int(fetch_now // tf_sec) - 1) * tf_sec
             closed_mask = (df["open_ts"] + tf_sec) <= fetch_now
             latest_closed_ts = int(df.loc[closed_mask, "open_ts"].iloc[-1]) if closed_mask.any() else 0
-            # إذا تأخر المزود في نشر آخر شمعة مغلقة، نمنحه TTL قصيراً (6 ثوانٍ) فقط
             effective_ttl = full_ttl if latest_closed_ts >= expected_last_closed_ts else INCOMPLETE_CANDLE_TTL
 
             with cache_lock:
@@ -352,7 +369,6 @@ def fetch_candles(symbol, timeframe="5M", outputsize=260, allow_stale=False):
     return None, last_error, False
 
 def filter_closed_candles(df, timeframe):
-    """Strictly drop any in-progress candle where open_ts + tf_sec > now_utc."""
     if df is None or len(df) == 0:
         return pd.DataFrame(columns=["open", "high", "low", "close", "open_dt_utc", "open_ts"]), 0.0
     tf_sec = TIMEFRAME_SECONDS[normalize_timeframe(timeframe)]
@@ -444,7 +460,6 @@ def calculate_indicators(closed_df):
     return df
 
 def detect_sr_and_fib(closed_df, symbol, strategy_id="1", timeframe="5M"):
-    """حساب الدعوم والمقاومات وفيبوناتشي بمعايرة تناسب الاستراتيجية والفريم."""
     if len(closed_df) == 0:
         return [], [], {}
 
@@ -453,25 +468,15 @@ def detect_sr_and_fib(closed_df, symbol, strategy_id="1", timeframe="5M"):
     sid = str(strategy_id or "1")
 
     if sid == "4" or tf == "5M":
-        lookback = 60
-        atr_mult = 0.28
-        min_touches = 2
+        lookback, atr_mult, min_touches = 60, 0.28, 2
     elif sid == "5" or tf == "1H":
-        lookback = 150
-        atr_mult = 0.45
-        min_touches = 3
+        lookback, atr_mult, min_touches = 150, 0.45, 3
     elif sid in ("2", "3"):
-        lookback = 96
-        atr_mult = 0.32
-        min_touches = 2
+        lookback, atr_mult, min_touches = 96, 0.32, 2
     elif sid == "6":
-        lookback = 120
-        atr_mult = 0.40
-        min_touches = 3
+        lookback, atr_mult, min_touches = 120, 0.40, 3
     else:
-        lookback = 120
-        atr_mult = 0.35
-        min_touches = 3
+        lookback, atr_mult, min_touches = 120, 0.35, 3
 
     recent = closed_df.tail(lookback)
     swing_high = safe_float(recent["high"].max(), 0.0)
@@ -542,7 +547,6 @@ def _calc_dynamic_confidence(base: int, rsi_val: float, adx_val: float, z_val: f
     return int(max(55, min(78, round(score))))
 
 def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=None):
-    """تقييم استراتيجية محددة (1..6) وإرجاع (signal, reason, confidence)."""
     if len(closed_df) < 2:
         return "WAIT", "بيانات الشموع غير كافية للتقييم.", 0
 
@@ -587,11 +591,9 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
     adx = safe_float(c["adx"], 50.0)
     z20 = safe_float(c["zscore20"], 0.0)
 
-    # 1. v1 A+ الأساسية (تعمل على 5M و 15M مع EMA200 و BB 15,2.0)
     if strategy_id == "1":
         body_size = abs(close_p - open_p)
         not_blowout = (atr <= 0.0) or (body_size <= 2.2 * atr)
-
         if close_p > ema200 and close_p <= bb15_l and r14 <= 42.0 and not_blowout:
             conf = _calc_dynamic_confidence(58, r14, adx, z20, is_call=True)
             return "CALL", f"[1. v1 A+ | انتهاء {exp_lbl}] إغلاق <= BB(15,2.0) وفوق EMA200 (RSI={r14:.1f})", conf
@@ -600,13 +602,11 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
             return "PUT", f"[1. v1 A+ | انتهاء {exp_lbl}] إغلاق >= BB(15,2.0) وتحت EMA200 (RSI={r14:.1f})", conf
         return "WAIT", "[1. v1 A+] بانتظار إغلاق شمعة A+ خارج BB(15,2.0) مع توافق EMA 200", 0
 
-    # 2. V1_Original (تعمل 10:00 ص – 10:00 م | بدون JPY)
     if strategy_id == "2":
         if is_jpy:
             return "WAIT", f"[2. V1_Original | انتهاء {exp_lbl}] أزواج الين (JPY) مستبعدة في هذه الاستراتيجية.", 0
         if adx >= 27.0:
             return "WAIT", f"[2. V1_Original | انتهاء {exp_lbl}] السوق ترندي (ADX={adx:.1f} >= 27).", 0
-
         if close_p < open_p and close_p < bb20_l and r7 < 22.0:
             conf = _calc_dynamic_confidence(59, r7, adx, z20, is_call=True)
             return "CALL", f"[2. V1_Original | انتهاء {exp_lbl}] شمعة هابطة تحت BB(20,2.0) + RSI7={r7:.1f} + ADX={adx:.1f}", conf
@@ -615,13 +615,11 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
             return "PUT", f"[2. V1_Original | انتهاء {exp_lbl}] شمعة صاعدة فوق BB(20,2.0) + RSI7={r7:.1f} + ADX={adx:.1f}", conf
         return "WAIT", f"[2. V1_Original | انتهاء {exp_lbl}] مراقبة BB(20,2.0) + RSI7 ({r7:.1f}) | ADX={adx:.1f}", 0
 
-    # 3. S3_Calm_Plus_Day (تعمل 10:00 ص – 10:00 م | بدون JPY)
     if strategy_id == "3":
         if is_jpy:
             return "WAIT", f"[3. S3_Calm_Plus_Day | انتهاء {exp_lbl}] أزواج الين (JPY) مستبعدة في هذه الاستراتيجية.", 0
         if adx >= 27.0:
             return "WAIT", f"[3. S3_Calm_Plus_Day | انتهاء {exp_lbl}] السوق ترندي (ADX={adx:.1f} >= 27).", 0
-
         if r14 <= 30.0 and close_p <= bb15_l:
             conf = _calc_dynamic_confidence(58, r14, adx, z20, is_call=True)
             return "CALL", f"[3. S3_Calm_Plus_Day | انتهاء {exp_lbl}] تشبع RSI14={r14:.1f} وإغلاق <= BB(15,2.0) | ADX={adx:.1f}", conf
@@ -630,11 +628,9 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
             return "PUT", f"[3. S3_Calm_Plus_Day | انتهاء {exp_lbl}] تشبع RSI14={r14:.1f} وإغلاق >= BB(15,2.0) | ADX={adx:.1f}", conf
         return "WAIT", f"[3. S3_Calm_Plus_Day | انتهاء {exp_lbl}] مراقبة RSI14 ({r14:.1f}) مع BB(15,2.0) | ADX={adx:.1f}", 0
 
-    # 4. F4_Z2.0_R14_32 (معايرة متوازنة لفريم 5M لالتقاط الارتدادات الحقيقية بانتظام)
     if strategy_id == "4":
         if adx >= 28.0:
             return "WAIT", f"[4. F4_Z2.0_R14_32 | فريم {tf} / انتهاء {exp_lbl}] السوق ترندي (ADX={adx:.1f} >= 28).", 0
-
         if close_p < open_p and z20 <= -2.0 and r14 <= 32.0:
             conf = _calc_dynamic_confidence(58, r14, adx, z20, is_call=True)
             return "CALL", f"[4. F4_Z2.0_R14_32 | انتهاء {exp_lbl}] انحراف Z={z20:.2f} + RSI14={r14:.1f} + ADX={adx:.1f}", conf
@@ -643,20 +639,17 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
             return "PUT", f"[4. F4_Z2.0_R14_32 | انتهاء {exp_lbl}] انحراف Z={z20:.2f} + RSI14={r14:.1f} + ADX={adx:.1f}", conf
         return "WAIT", f"[4. F4_Z2.0_R14_32 | انتهاء {exp_lbl}] مراقبة Z-Score ({z20:.2f}) + RSI14 ({r14:.1f}) | ADX={adx:.1f}", 0
 
-    # 5. Stochastic Extreme (1H)
     if strategy_id == "5":
         k_curr = safe_float(c["stoch_k"], 50.0)
         d_curr = safe_float(c["stoch_d"], 50.0)
         k_prev = safe_float(prev["stoch_k"], 50.0)
         d_prev = safe_float(prev["stoch_d"], 50.0)
-
         if close_p > ema200 and k_prev <= d_prev and k_curr > d_curr and k_curr < 10.0:
             return "CALL", f"[5. Stochastic Extreme | انتهاء {exp_lbl}] تقاطع صاعد Stoch(9,5) تحت 10 (K={k_curr:.1f}, D={d_curr:.1f}) فوق EMA200", 62
         if close_p < ema200 and k_prev >= d_prev and k_curr < d_curr and k_curr > 90.0:
             return "PUT", f"[5. Stochastic Extreme | انتهاء {exp_lbl}] تقاطع هابط Stoch(9,5) فوق 90 (K={k_curr:.1f}, D={d_curr:.1f}) تحت EMA200", 62
         return "WAIT", f"[5. Stochastic Extreme] مراقبة Stoch(9,5) (K={k_curr:.1f}, D={d_curr:.1f}) مع EMA200", 0
 
-    # 6. v5.3 الدفاعية (تعمل 10:00 ص – 10:00 م + تجميد حماية)
     if strategy_id == "6":
         now_ts = time.time()
         cd_key = (symbol, tf)
@@ -781,294 +774,114 @@ def evaluate_strategy(closed_df, live_price, symbol, strategy_id, timeframe="5M"
             "live_price": safe_round(live_price, decimals),
             "bb_upper": None, "bb_lower": None, "ema200": None,
             "resistances": [], "supports": [], "fib": {},
-            "strategy_indicators": {"items": []}
+            "indicators": build_strategy_indicators_snapshot({}, strategy_id, tf, decimals),
         }
 
     c = closed_df.iloc[-1]
-    matched_id = active_sid
+    bb_u_col, bb_l_col = get_bb_columns_for_strategy(active_sid)
+    resistances, supports, fib_levels = detect_sr_and_fib(closed_df, symbol, active_sid, tf)
 
-    if is_stale:
-        signal = "WAIT"
-        reason = "بيانات الشارت مخزنة مؤقتاً بسبب ضغط مفاتيح المزود — تم تعطيل الإشارة حتى وصول شمعة حديثة."
-        confidence = 0
-        signal_strat_name = STRATEGY_META[active_sid]["name"] if strategy_id != "0" else "0. الفحص الشامل لكل الاستراتيجيات"
-        bb_u_col, bb_l_col = get_bb_columns_for_strategy(active_sid)
-        snap_id = strategy_id
-    elif not hours_ok:
-        signal = "WAIT"
-        reason = hours_reason
-        confidence = 0
-        signal_strat_name = STRATEGY_META[active_sid]["name"] if strategy_id != "0" else "0. الفحص الشامل لكل الاستراتيجيات"
-        bb_u_col, bb_l_col = get_bb_columns_for_strategy(active_sid)
-        snap_id = strategy_id
-    elif strategy_id == "0":
-        if tf == "5M":
-            candidate_ids = ["4", "1", "2", "3"]
-        elif tf == "1H":
-            candidate_ids = ["5", "1"]
-        elif tf == "15M":
-            candidate_ids = ["1", "2", "3", "6"]
-        else:
-            candidate_ids = ["4", "1"]
-
-        signal = "WAIT"
-        reason = f"[فحص شامل - {tf}] لا توجد إشارة مطابقة حالياً ضمن استراتيجيات هذا الفريم."
-        confidence = 0
-        matched_id = candidate_ids[0]
-        matched_hits = []
-
-        for sid in candidate_ids:
+    if strategy_id == "0":
+        matched_sid = None
+        best_sig = "WAIT"
+        best_reason = "لا توجد إشارة مؤكدة في أي استراتيجية حالياً."
+        best_conf = 0
+        for sid in ("1", "2", "3", "4", "5", "6"):
             sig, rsn, conf = evaluate_single_strategy(closed_df, symbol, sid, tf, now_dt=now_dt)
-            if sig in ("CALL", "PUT"):
-                matched_hits.append((sid, sig, rsn, conf))
-                if conf > confidence:
-                    signal, reason, confidence, matched_id = sig, rsn, conf, sid
+            if sig in ("CALL", "PUT") and conf >= best_conf:
+                matched_sid = sid
+                best_sig = sig
+                best_reason = rsn
+                best_conf = conf
+        sid_for_snap = matched_sid or default_sid
+        bb_u_col, bb_l_col = get_bb_columns_for_strategy(sid_for_snap)
+        return {
+            "signal": best_sig,
+            "reason": best_reason,
+            "confidence": best_conf,
+            "matched_strategy_id": matched_sid,
+            "signal_strategy_id": sid_for_snap,
+            "signal_strategy_name": STRATEGY_META[sid_for_snap]["name"] if matched_sid else "0. الفحص الشامل لكل الاستراتيجيات",
+            "signal_expiry": get_expiry_label(sid_for_snap, tf),
+            "trading_hours_active": hours_ok,
+            "gaza_time": gaza_time_str,
+            "is_stale": bool(is_stale),
+            "live_price": safe_round(live_price, decimals),
+            "bb_upper": safe_round(c.get(bb_u_col), decimals),
+            "bb_lower": safe_round(c.get(bb_l_col), decimals),
+            "ema200": safe_round(c.get("ema200"), decimals),
+            "resistances": resistances,
+            "supports": supports,
+            "fib": fib_levels,
+            "indicators": build_strategy_indicators_snapshot(c, sid_for_snap, tf, decimals),
+        }
 
-        bb_u_col, bb_l_col = get_bb_columns_for_strategy(matched_id)
-        if signal in ("CALL", "PUT"):
-            same_dir_ids = [sid for sid, sig, _, _ in matched_hits if sig == signal]
-            if len(same_dir_ids) > 1:
-                signal_strat_name = "توافق: " + " + ".join(STRATEGY_META[s]["name"] for s in same_dir_ids)
-                confidence = min(82, confidence + 3)
-            else:
-                signal_strat_name = STRATEGY_META[matched_id]["name"]
-            snap_id = matched_id
-        else:
-            signal_strat_name = f"0. الفحص الشامل ({' + '.join(STRATEGY_META[s]['name'] for s in candidate_ids)})"
-            snap_id = "0"
-    else:
-        signal, reason, confidence = evaluate_single_strategy(closed_df, symbol, strategy_id, tf, now_dt=now_dt)
-        matched_id = strategy_id
-        signal_strat_name = STRATEGY_META[strategy_id]["name"]
-        bb_u_col, bb_l_col = get_bb_columns_for_strategy(strategy_id)
-        snap_id = strategy_id
-
-    resistances, supports, fib_levels = detect_sr_and_fib(closed_df, symbol, strategy_id=matched_id, timeframe=tf)
-    strat_ind = build_strategy_indicators_snapshot(c, snap_id, tf, decimals)
-
+    sig, rsn, conf = evaluate_single_strategy(closed_df, symbol, strategy_id, tf, now_dt=now_dt)
     return {
-        "signal": signal,
-        "reason": reason,
-        "confidence": int(confidence),
-        "matched_strategy_id": matched_id,
-        "signal_strategy_id": matched_id,
-        "signal_strategy_name": signal_strat_name,
-        "signal_expiry": get_expiry_label(matched_id, tf),
+        "signal": sig,
+        "reason": rsn,
+        "confidence": conf,
+        "matched_strategy_id": strategy_id if sig in ("CALL", "PUT") else None,
+        "signal_strategy_id": strategy_id,
+        "signal_strategy_name": STRATEGY_META[strategy_id]["name"],
+        "signal_expiry": get_expiry_label(strategy_id, tf),
         "trading_hours_active": hours_ok,
         "gaza_time": gaza_time_str,
         "is_stale": bool(is_stale),
         "live_price": safe_round(live_price, decimals),
-        "bb_upper": safe_round(c[bb_u_col], decimals) if bb_u_col in c else None,
-        "bb_lower": safe_round(c[bb_l_col], decimals) if bb_l_col in c else None,
-        "ema200": safe_round(c["ema200"], decimals) if "ema200" in c else None,
-        "resistances": [{"price": safe_round(r["price"], decimals), "touches": int(r["touches"])} for r in resistances],
-        "supports": [{"price": safe_round(s["price"], decimals), "touches": int(s["touches"])} for s in supports],
+        "bb_upper": safe_round(c.get(bb_u_col), decimals),
+        "bb_lower": safe_round(c.get(bb_l_col), decimals),
+        "ema200": safe_round(c.get("ema200"), decimals),
+        "resistances": resistances,
+        "supports": supports,
         "fib": fib_levels,
-        "strategy_indicators": strat_ind
+        "indicators": build_strategy_indicators_snapshot(c, strategy_id, tf, decimals),
     }
 
-def scan_single_pair(sym, timeframe, strategy):
-    # allow_stale=False يضمن عدم إصدار أي إشارة حية من بيانات مخزنة قديمة
-    df, err, _ = fetch_candles(sym, timeframe, allow_stale=False)
-    if err or df is None:
-        return sym, {"signal": "WAIT", "reason": err or "تعذر جلب البيانات", "confidence": 0, "live_price": None}, False
-    closed_df, live_price = filter_closed_candles(df, timeframe)
-    closed_df = calculate_indicators(closed_df)
-    res = evaluate_strategy(closed_df, live_price, sym, strategy, timeframe, is_stale=False)
-    return sym, res, True
-
 # ==========================================
-# 4. Autopilot Routes (6 Hours)
+# 4. Quotex Live Feed Endpoints (OTC + Real-Time Price)
 # ==========================================
-@app.api_route("/api/autopilot/start", methods=["GET", "POST"])
-@app.api_route("/autopilot/start", methods=["GET", "POST"])
-def api_autopilot_start():
-    now_ts = time.time()
-    with autopilot_lock:
-        AUTO_PILOT_STATE["active"] = True
-        AUTO_PILOT_STATE["expires_at"] = now_ts + AUTO_PILOT_DURATION_SECONDS
-    return JSONResponse({
-        "ok": True,
-        "active": True,
-        "remaining_seconds": AUTO_PILOT_DURATION_SECONDS
-    })
+@app.get("/api/quotex/pairs")
+def api_quotex_pairs(min_profit: float = Query(0.0), include_otc: bool = Query(True)):
+    if _quotex_feed is None:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "enabled": False,
+                "error": "quotex_feed غير مفعّل. اضبط ENABLE_QUOTEX_FEED=1 وتأكد من وجود quotex_feed.py و pyquotex."
+            }
+        )
+    try:
+        data = _run_quotex_coro(_quotex_feed.get_pairs(min_profit=min_profit, include_otc=include_otc))
+        return {"enabled": True, **data}
+    except Exception as exc:
+        return JSONResponse(status_code=502, content={"enabled": True, "error": str(exc)})
 
-@app.api_route("/api/autopilot/stop", methods=["GET", "POST"])
-@app.api_route("/autopilot/stop", methods=["GET", "POST"])
-def api_autopilot_stop():
-    with autopilot_lock:
-        AUTO_PILOT_STATE["active"] = False
-        AUTO_PILOT_STATE["expires_at"] = 0.0
-    return JSONResponse({
-        "ok": True,
-        "active": False,
-        "remaining_seconds": 0
-    })
-
-@app.get("/api/autopilot/status")
-@app.get("/autopilot/status")
-def api_autopilot_status():
-    active, remaining = check_autopilot_state()
-    hours_ok, gaza_time_str, _ = check_trading_hours()
-    return JSONResponse({
-        "ok": True,
-        "active": active,
-        "remaining_seconds": remaining,
-        "trading_hours_active": hours_ok,
-        "gaza_time": gaza_time_str
-    })
-
-# ==========================================
-# 5. Main API & Frontend Routes
-# ==========================================
-@app.get("/")
-def index():
-    return FileResponse(os.path.join(BASE_DIR, "index.html"))
-
-@app.get("/api/analyze")
-@app.get("/analyze")
-def api_analyze(
-    symbol: str = Query(default="AUD/JPY"),
-    timeframe: str = Query(default="5M"),
-    strategy: str = Query(default="0")
+@app.get("/api/quotex/price")
+def api_quotex_price(
+    pair: str = Query("BRLUSD_otc"),
+    period: int = Query(60),
+    limit: int = Query(30),
 ):
-    sym = normalize_symbol(symbol)
-    tf = normalize_timeframe(timeframe)
-    strat = normalize_strategy(strategy)
-    decimals = get_price_decimals(sym)
-
-    df, err, is_stale = fetch_candles(sym, tf, allow_stale=True)
-    if err:
-        return JSONResponse({"ok": False, "error": err})
-
-    closed_df, live_price = filter_closed_candles(df, tf)
-    closed_df = calculate_indicators(closed_df)
-    analysis = evaluate_strategy(closed_df, live_price, sym, strat, tf, is_stale=is_stale)
-
-    matched_strat = analysis.get("matched_strategy_id", strat)
-    bb_u_col, bb_l_col = get_bb_columns_for_strategy(matched_strat)
-
-    now_local = datetime.datetime.now(DISPLAY_TZ)
-    now_offset = now_local.utcoffset()
-    fixed_offset_sec = int(now_offset.total_seconds()) if now_offset is not None else 7200
-
-    chart_df = closed_df.tail(90).copy()
-    candles = []
-    last_ts = -1
-    for _, row in chart_df.iterrows():
-        local_dt = row["open_dt_utc"].to_pydatetime().astimezone(DISPLAY_TZ)
-        local_epoch = int(row["open_ts"]) + fixed_offset_sec
-        if local_epoch <= last_ts:
-            continue
-        o_val = safe_round(row["open"], decimals)
-        h_val = safe_round(row["high"], decimals)
-        l_val = safe_round(row["low"], decimals)
-        c_val = safe_round(row["close"], decimals)
-        if None in (o_val, h_val, l_val, c_val):
-            continue
-        last_ts = local_epoch
-        candles.append({
-            "ts": local_epoch,
-            "time": local_dt.strftime("%H:%M"),
-            "open": o_val,
-            "high": h_val,
-            "low": l_val,
-            "close": c_val,
-            "bb_upper": safe_round(row[bb_u_col], decimals) if bb_u_col in row else None,
-            "bb_lower": safe_round(row[bb_l_col], decimals) if bb_l_col in row else None,
-            "ema200": safe_round(row["ema200"], decimals) if "ema200" in row else None,
-        })
-
-    return JSONResponse({
-        "ok": True,
-        "symbol": sym,
-        "timeframe": tf,
-        "finnhub_key": FINNHUB_API_KEY,
-        "analysis": analysis,
-        "candles": candles
-    })
-
-@app.get("/api/scan")
-@app.get("/scan")
-def api_scan(
-    timeframe: str = Query(default="5M"),
-    strategy: str = Query(default="0"),
-    mode: str = Query(default="manual")
-):
-    tf = normalize_timeframe(timeframe)
-    m = str(mode).strip().lower()
-
-    if m == "auto":
-        active, _ = check_autopilot_state()
-        if not active:
-            return JSONResponse({
-                "ok": False,
-                "auto_stopped": True,
-                "error": "توقف الرادار التلقائي بعد انتهاء مدة الـ 6 ساعات أو تم إيقافه يدوياً."
-            })
-
-    # حفظ رصيد مفاتيح البيانات: عدم استهلاك أي طلبات خارج ساعات التداول (10:00 ص – 10:00 م غزة)
-    hours_ok, _, hours_reason = check_trading_hours()
-    if not hours_ok:
-        return JSONResponse({
-            "ok": True,
-            "mode": m,
-            "outside_hours": True,
-            "scanned": 0,
-            "total": len(PAIRS_19),
-            "confirmed": [],
-            "note": hours_reason
-        })
-
-    target_pairs = PAIRS_19
-    confirmed = []
-    scanned_count = 0
-    errors_list = []
-
-    with ThreadPoolExecutor(max_workers=4) as executor:
-        futures = {executor.submit(scan_single_pair, sym, tf, strategy): sym for sym in target_pairs}
-        for future in as_completed(futures):
-            try:
-                sym, res, ok_flag = future.result()
-            except Exception as exc:
-                errors_list.append(str(exc))
-                continue
-            if ok_flag:
-                scanned_count += 1
-            else:
-                errors_list.append(f"{sym}: {res.get('reason', 'تعذر الجلب')}")
-
-            if ok_flag and res["signal"] in ("CALL", "PUT"):
-                confirmed.append({
-                    "symbol": sym,
-                    "signal": res["signal"],
-                    "confidence": res["confidence"],
-                    "reason": res["reason"],
-                    "price": res["live_price"],
-                    "strategy_id": res.get("signal_strategy_id", ""),
-                    "strategy_name": res.get("signal_strategy_name", ""),
-                    "expiry": res.get("signal_expiry", "")
-                })
-
-    confirmed.sort(key=lambda x: (-int(x.get("confidence", 0)), x.get("symbol", "")))
-
-    note_msg = ""
-    if scanned_count == 0 and errors_list:
-        note_msg = errors_list[0]
-    elif scanned_count < len(target_pairs) and errors_list:
-        note_msg = f"تم تخطي {len(target_pairs) - scanned_count} زوج مؤقتاً بسبب ضغط مفاتيح البيانات — انتظر 45 ثانية لإكمال البقية."
-
-    return JSONResponse({
-        "ok": True,
-        "mode": m,
-        "outside_hours": False,
-        "scanned": scanned_count,
-        "total": len(target_pairs),
-        "confirmed": confirmed,
-        "note": note_msg
-    })
-
-if __name__ == "__main__":
-    import uvicorn
-    port = int(os.environ.get("PORT", 10000))
-    uvicorn.run(app, host="0.0.0.0", port=port)
+    if _quotex_feed is None:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "enabled": False,
+                "error": "quotex_feed غير مفعّل. اضبط ENABLE_QUOTEX_FEED=1 وتأكد من وجود quotex_feed.py و pyquotex."
+            }
+        )
+    try:
+        price, candles, matched_symbol = _run_quotex_coro(
+            _quotex_feed.get_live_price_and_candles(pair, period=period, limit=limit)
+        )
+        return {
+            "enabled": True,
+            "pair": pair,
+            "matched_symbol": matched_symbol,
+            "price": price,
+            "updated_at": int(time.time()),
+            "candles": candles,
+        }
+    except Exception as exc:
+        return JSONResponse(status_code=502, content={"enabled": True, "error": str(exc)})
