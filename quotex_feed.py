@@ -1,0 +1,230 @@
+import asyncio
+import os
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+from pyquotex.stable_api import Quotex
+
+PAIR_NAMES: Dict[str, str] = {
+    "BRLUSD_otc": "BRL/USD",
+    "USDPKR_otc": "USD/PKR",
+    "USDMXN_otc": "USD/MXN",
+    "USDARS_otc": "USD/ARS",
+    "USDBDT_otc": "USD/BDT",
+    "USDCOP_otc": "USD/COP",
+    "USDINR_otc": "USD/INR",
+    "USDPHP_otc": "USD/PHP",
+    "USDDZD_otc": "USD/DZD",
+    "USDIDR_otc": "USD/IDR",
+    "USDNGN_otc": "USD/NGN",
+    "USDTRY_otc": "USD/TRY",
+    "USDZAR_otc": "USD/ZAR",
+    "USDEGP_otc": "USD/EGP",
+    "EURUSD_otc": "EUR/USD",
+    "GBPUSD_otc": "GBP/USD",
+    "USDJPY_otc": "USD/JPY",
+    "AUDUSD_otc": "AUD/USD",
+}
+
+
+def normalize_pair_candidates(pair: str) -> List[str]:
+    """يرجّع صيغ الاسم المحتملة في Quotex لتفادي فشل OTC."""
+    raw = pair.strip()
+    upper = raw.upper().replace("-", "_")
+    base = upper.replace("_OTC", "")
+    candidates = [
+        raw,
+        f"{base}_otc",
+        f"{base}_OTC",
+        f"{base}-OTC",
+        base,
+    ]
+    seen = []
+    for c in candidates:
+        if c and c not in seen:
+            seen.append(c)
+    return seen
+
+
+def is_otc_pair(pair: str) -> bool:
+    return "otc" in pair.lower()
+
+
+def _ts_seconds(value: Any) -> Optional[int]:
+    try:
+        ts = int(float(value))
+        while ts > 10_000_000_000:
+            ts //= 1000
+        return ts
+    except (TypeError, ValueError):
+        return None
+
+
+def _normalize_candles(resp: Any) -> List[Dict[str, Any]]:
+    if resp is None:
+        return []
+    if isinstance(resp, dict):
+        for k in ("candles", "data", "result", "values"):
+            if isinstance(resp.get(k), (list, tuple)):
+                items = resp[k]
+                break
+        else:
+            items = []
+    elif isinstance(resp, (list, tuple)):
+        items = resp
+    else:
+        items = []
+
+    out: List[Dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        ts = _ts_seconds(
+            item.get("timestamp") or item.get("time") or item.get("t") or item.get("at")
+        )
+        o = item.get("open", item.get("o"))
+        h = item.get("high", item.get("h"))
+        l = item.get("low", item.get("l"))
+        c = item.get("close", item.get("c"))
+        if None in (o, h, l, c):
+            continue
+        out.append({
+            "timestamp": ts,
+            "open": float(o),
+            "high": float(h),
+            "low": float(l),
+            "close": float(c),
+            "volume": float(item.get("volume", item.get("v", 0)) or 0),
+        })
+    return out
+
+
+class QuotexLiveFeed:
+    def __init__(self) -> None:
+        self.email = os.getenv("QUOTEX_EMAIL", "").strip()
+        self.password = os.getenv("QUOTEX_PASSWORD", "").strip()
+        self.lang = os.getenv("QUOTEX_LANG", "en").strip() or "en"
+        self.client: Optional[Quotex] = None
+        self._lock = asyncio.Lock()
+        self._connected = False
+        self._last_error: Optional[str] = None
+
+    async def ensure_connected(self) -> bool:
+        async with self._lock:
+            if not self.email or not self.password:
+                self._last_error = "QUOTEX_EMAIL or QUOTEX_PASSWORD is missing"
+                return False
+
+            if self.client is None:
+                self.client = Quotex(email=self.email, password=self.password, lang=self.lang)
+
+            try:
+                if self.client.check_connect():
+                    self._connected = True
+                    return True
+            except Exception:
+                pass
+
+            for attempt in range(3):
+                try:
+                    ok, msg = await self.client.connect()
+                    if ok:
+                        self._connected = True
+                        self._last_error = None
+                        return True
+                    self._last_error = str(msg)
+                except Exception as exc:
+                    self._last_error = str(exc)
+                await asyncio.sleep(1.5 * (attempt + 1))
+
+            self._connected = False
+            return False
+
+    async def get_pairs(self, min_profit: float = 0.0, include_otc: bool = True) -> Dict[str, Any]:
+        connected = await self.ensure_connected()
+        pairs: List[Dict[str, Any]] = []
+
+        if connected and self.client is not None and hasattr(self.client, "get_all_assets"):
+            try:
+                assets = self.client.get_all_assets()
+                if asyncio.iscoroutine(assets):
+                    assets = await assets
+                if isinstance(assets, dict):
+                    for symbol, raw in assets.items():
+                        otc = is_otc_pair(symbol)
+                        if otc and not include_otc:
+                            continue
+                        payout = 0.0
+                        if isinstance(raw, (int, float, str)):
+                            payout = float(raw)
+                        elif isinstance(raw, dict):
+                            for k in ("payout", "profit", "yield", "return"):
+                                if k in raw and raw[k] is not None:
+                                    payout = float(raw[k])
+                                    break
+                        if payout >= 300:
+                            payout -= 300
+                        elif 0 < payout <= 1:
+                            payout *= 100.0
+                        if payout >= min_profit:
+                            pairs.append({
+                                "symbol": symbol,
+                                "display_name": PAIR_NAMES.get(symbol, symbol),
+                                "is_otc": otc,
+                                "payout": round(payout, 1),
+                            })
+            except Exception as exc:
+                self._last_error = str(exc)
+
+        if not pairs:
+            for symbol, label in PAIR_NAMES.items():
+                otc = is_otc_pair(symbol)
+                if otc and not include_otc:
+                    continue
+                pairs.append({
+                    "symbol": symbol,
+                    "display_name": label,
+                    "is_otc": otc,
+                    "payout": None,
+                })
+
+        pairs.sort(key=lambda x: (not x["is_otc"], x["symbol"]))
+        return {
+            "connected": connected,
+            "source": "quotex_live" if connected else "fallback_list",
+            "error": self._last_error,
+            "pairs": pairs,
+        }
+
+    async def get_live_price_and_candles(
+        self, pair: str, period: int = 60, limit: int = 50
+    ) -> Tuple[Optional[float], List[Dict[str, Any]], str]:
+        connected = await self.ensure_connected()
+        if not connected or self.client is None:
+            return None, [], "disconnected"
+
+        end_ts = int(time.time())
+        for candidate in normalize_pair_candidates(pair):
+            raw = None
+            for fn_name in ("get_candles", "get_candle_v2", "get_realtime_candles"):
+                fn = getattr(self.client, fn_name, None)
+                if not fn:
+                    continue
+                try:
+                    if fn_name == "get_candles":
+                        res = fn(candidate, end_ts, limit, period)
+                    elif fn_name == "get_candle_v2":
+                        res = fn(candidate, period, limit)
+                    else:
+                        res = fn(candidate, period)
+                    if asyncio.iscoroutine(res):
+                        res = await res
+                    candles = _normalize_candles(res)
+                    if candles:
+                        candles = candles[-limit:]
+                        price = candles[-1]["close"]
+                        return price, candles, candidate
+                except Exception:
+                    continue
+
+        return None, [], "no_candles"
