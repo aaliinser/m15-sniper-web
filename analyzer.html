@@ -423,8 +423,11 @@
   var analyzeBtn = $("analyzeBtn");
   analyzeBtn.addEventListener("click", function () { trySearchPair(); });
 
+  var reqSeq = 0;
+
   function analyze(force, typedText) {
     var pair = state.pair;
+    var myReq = ++reqSeq;
     $("askBubble").style.display = "block";
     $("askBubble").textContent = typedText || ("حلّل " + pair + " وأعطني الصفقة.");
     $("analystEmpty").style.display = "none";
@@ -434,6 +437,7 @@
     fetch("/api/ai/analyze?symbol=" + encodeURIComponent(pair) + (force ? "&force=1" : ""), { cache: "no-store" })
       .then(function (r) { return r.json(); })
       .then(function (data) {
+        if (myReq !== reqSeq) return;
         analyzeBtn.disabled = false;
         if (!data || data.ok === false) {
           $("answerWrap").innerHTML = '<div class="bubble bot" style="border-color:rgba(239,68,68,.35);color:#fca5a5">' +
@@ -444,6 +448,7 @@
         renderAnswer(data);
       })
       .catch(function (err) {
+        if (myReq !== reqSeq) return;
         analyzeBtn.disabled = false;
         $("answerWrap").innerHTML = '<div class="bubble bot" style="border-color:rgba(239,68,68,.35);color:#fca5a5">خطأ في الاتصال: ' + esc(err.message) + "</div>";
       });
