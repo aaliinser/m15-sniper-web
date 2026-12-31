@@ -272,6 +272,21 @@
   }
   .newbtn { margin-top: 9px; }
 
+  /* ---------- copyable pair names + toast ---------- */
+  [data-pair] { cursor: pointer; }
+  [data-pair]:active { opacity: .55; }
+  [data-pair].copied { color: var(--green) !important; }
+  .sig-pair[data-pair]:after, .chead b[data-pair]:after {
+    content: "⧉"; font-size: 10px; color: var(--muted2); margin-right: 6px; vertical-align: 1px; opacity: .7;
+  }
+  .toast {
+    position: fixed; bottom: 132px; left: 50%; transform: translateX(-50%) translateY(12px);
+    background: #10b981; color: #04281c; font-size: 12px; font-weight: 800;
+    padding: 9px 18px; border-radius: 22px; opacity: 0; transition: .18s; z-index: 60;
+    pointer-events: none; box-shadow: 0 8px 20px rgba(0,0,0,.3);
+  }
+  .toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }
+
   .spin { display: inline-block; width: 13px; height: 13px; border: 2px solid rgba(255,255,255,.22); border-top-color: #fff; border-radius: 50%; animation: sp .7s linear infinite; vertical-align: -2px; }
   @keyframes sp { to { transform: rotate(360deg); } }
 </style>
@@ -373,6 +388,8 @@
     <button type="button" id="sendBtn" aria-label="إرسال">➤</button>
   </div>
 
+  <div class="toast" id="toast"></div>
+
   <div class="sheet-mask" id="sheetMask">
     <div class="sheet">
       <h5>اختر الزوج</h5>
@@ -403,6 +420,39 @@
   var state = { pair: "EUR/USD", answer: null, scan: null, newsLoaded: false, reqSeq: 0 };
 
   function $(id) { return document.getElementById(id); }
+
+  /* ---------- copy pair names ---------- */
+  var toastTimer = null;
+  function showToast(msg) {
+    var t = $("toast");
+    t.textContent = msg;
+    t.classList.add("on");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove("on"); }, 1600);
+  }
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+    return new Promise(function (resolve, reject) {
+      var ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("readonly", "");
+      ta.style.position = "fixed"; ta.style.top = "-1000px"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy") ? resolve() : reject(new Error("copy failed")); }
+      catch (e) { reject(e); }
+      document.body.removeChild(ta);
+    });
+  }
+  document.addEventListener("click", function (e) {
+    var el = e.target.closest ? e.target.closest("[data-pair]") : null;
+    if (!el) return;
+    e.preventDefault();
+    var pair = el.getAttribute("data-pair");
+    copyText(pair).then(function () {
+      showToast("تم نسخ " + pair + " ✓");
+      el.classList.add("copied");
+      setTimeout(function () { el.classList.remove("copied"); }, 1000);
+    }).catch(function () { showToast("تعذر النسخ — انسخه يدوياً"); });
+  });
 
   /* theme */
   function applyTheme(light) {
@@ -581,7 +631,7 @@
     h += '<div class="disclaimer">تحليل لا ضمان ربح، ادخل بمبلغ صغير.</div>';
     h += "</div>";
 
-    h += '<div class="chartbox"><div class="chead"><b>' + esc(data.symbol) + "</b><span>فريم الدقيقة · آخر 60 شمعة</span></div>" +
+    h += '<div class="chartbox"><div class="chead"><b data-pair="' + esc(data.symbol) + '" title="اضغط لنسخ الزوج">' + esc(data.symbol) + "</b><span>فريم الدقيقة · آخر 60 شمعة</span></div>" +
          '<canvas id="ansChart" width="820" height="280"></canvas>' +
          '<div class="ctrend">الاتجاه العام: ' + esc(f.trend_1m_label || "—") + " · EMA200 " + esc(f.ema200_1m || "—") + "</div></div>";
 
@@ -738,7 +788,7 @@
       var h = "";
       sigs.forEach(function (s) {
         h += '<div class="sig-card ' + (s.action === "CALL" ? "call" : "put") + '" data-entry="' + s.entry_ts + '" data-exp="' + s.expires_ts + '">' +
-          '<div class="sig-top"><span class="sig-pair"><span class="flag">' + flagOf(s.symbol) + "</span>" + esc(s.symbol) + "</span>" +
+          '<div class="sig-top"><span class="sig-pair" data-pair="' + esc(s.symbol) + '" title="اضغط لنسخ الزوج"><span class="flag">' + flagOf(s.symbol) + "</span>" + esc(s.symbol) + "</span>" +
           '<span class="pill wait">⏱ لم تبدأ</span></div>' +
           '<div class="sig-cols">' +
             '<div class="cell"><small>الدخول</small><b>' + esc(s.entry_local || hhmm(s.entry_ts)) + "</b></div>" +
@@ -758,7 +808,7 @@
       $("rejSummary").textContent = "أزواج مرفوضة (لا تداول) — " + rej.length;
       var rh = "";
       rej.forEach(function (r) {
-        rh += '<div class="rej-item"><b>' + esc(r.symbol) + "</b><span>" + esc(r.refusal || "الشروط غير مكتملة") + "</span></div>";
+        rh += '<div class="rej-item"><b data-pair="' + esc(r.symbol) + '" title="اضغط لنسخ الزوج">' + esc(r.symbol) + '</b><span>' + esc(r.refusal || "الشروط غير مكتملة") + "</span></div>";
       });
       $("rejList").innerHTML = rh;
     } else { $("rejBox").style.display = "none"; }
