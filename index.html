@@ -2534,6 +2534,13 @@
         dot.className = "qx-dot " + (state === "running" ? "on" : (state === "starting" || state === "idle" ? "warn" : "off"));
         label.textContent = stateText[state] || state;
 
+        const scanBtn = document.getElementById("qxScanBtn");
+        if (scanBtn) {
+          // the manual scan only drives the server's own loop; when that loop
+          // cannot reach the broker (PC mode) the button would do nothing.
+          scanBtn.style.display = (state === "running" || state === "starting") ? "" : "none";
+        }
+
         const interval = data.interval || [180, 300];
         const meta = [];
         meta.push("الاستراتيجية: " + (data.strategy || "--"));
