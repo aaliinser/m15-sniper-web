@@ -178,9 +178,6 @@ def load_config() -> Dict[str, Any]:
         # a pair's candle fetch can wait forever in pyquotex (no timeout there),
         # so every fetch is capped and the whole cycle has a time budget
         "pair_timeout": _env_float("QUOTEX_PAIR_TIMEOUT", 20.0),
-        # each candle method gets its own short cap, so a dead one falls
-        # through to the next method instead of eating the whole pair budget
-        "method_timeout": _env_float("QUOTEX_METHOD_TIMEOUT", 8.0),
         "cycle_budget": _env_float("QUOTEX_CYCLE_BUDGET", 240.0),
     }
 
@@ -954,21 +951,15 @@ class QuotexSignalBot:
         limit = CANDLE_HISTORY_FOR_CHART
         for candidate in pair_candidates(asset):
             for fn_name, args in (
-                # per-asset storage in the library, so it cannot be clobbered
-                # by another pair; the old ws call keeps one slot for every
-                # asset and is the one that hangs, so it is tried second
-                ("get_candle_v2", (candidate, period)),
                 ("get_candles", (candidate, None, limit, period)),
+                ("get_candle_v2", (candidate, period)),
                 ("get_realtime_candles", (candidate,)),
             ):
                 fn = getattr(self.client, fn_name, None)
                 if not callable(fn):
                     continue
                 try:
-                    resp = await asyncio.wait_for(
-                        self._maybe_await(fn(*args)),
-                        timeout=float(self.config.get("method_timeout") or 8.0),
-                    )
+                    resp = await self._maybe_await(fn(*args))
                     candles = normalize_candles(resp)
                     if len(candles) >= 15:
                         candles.sort(key=lambda c: c["timestamp"] or 0)
@@ -987,9 +978,13 @@ class QuotexSignalBot:
         avg_price = sum(closes) / len(closes) or 1e-9
         if price_range / avg_price > 0.1:  # same spike filter as the desktop bot
             return None
-        direction, score, strategy = analyze_market(candles, self.config["strategy"], self.config["min_score"])
-        if not direction or score < self.config["min_score"]:
+        # score with no threshold so a near miss can be logged, then filter
+        direction, score, strategy = analyze_market(candles, self.config["strategy"], 0)
+        if not direction:
             return None
+        if score < self.config["min_score"]:
+            return {"below": True, "direction": direction, "score": score,
+                    "strategy": strategy, "candles": candles, "price": closes[-1]}
         return {"direction": direction, "score": score, "strategy": strategy,
                 "candles": candles, "price": closes[-1]}
 
@@ -1014,6 +1009,8 @@ class QuotexSignalBot:
 
         best: Optional[Dict[str, Any]] = None
         best_asset = ""
+        near: List[Tuple[str, float, str]] = []
+        failed: List[str] = []
         done = 0
         for asset in ordered:
             if time.time() > deadline:
@@ -1023,16 +1020,21 @@ class QuotexSignalBot:
             try:
                 result = await asyncio.wait_for(self.analyze_pair(asset), timeout=per_pair)
             except asyncio.TimeoutError:
-                LOG.warning(
-                    "analyze %s timed out after %.0fs (cap %.0fs)",
-                    asset, time.time() - pair_started, per_pair,
-                )
+                failed.append(asset)
+                LOG.warning("analyze %s timed out after %.0fs", asset, time.time() - pair_started)
                 continue
             except Exception as exc:
-                LOG.warning("analyze %s failed: %s", asset, exc)
+                failed.append(asset)
+                LOG.warning("analyze %s failed after %.0fs: %s", asset, time.time() - pair_started, exc)
+                continue
+            if result is None:
+                failed.append(asset)
                 continue
             done += 1
-            if result and (best is None or result["score"] > best["score"]):
+            if result.get("below"):
+                near.append((asset, result["score"], result["direction"]))
+                continue
+            if best is None or result["score"] > best["score"]:
                 best, best_asset = result, asset
 
         self.status["cycles"] = int(self.status.get("cycles", 0)) + 1
@@ -1048,6 +1050,13 @@ class QuotexSignalBot:
             self.status.get("cycles"), done, len(ordered), time.time() - started,
             ("%s score %s" % (best_asset, best.get("score"))) if best else "none",
         )
+        if near:
+            near.sort(key=lambda x: -x[1])
+            LOG.info("near misses: %s",
+                     ", ".join("%s %s %s" % (a, d.upper(), s) for a, s, d in near[:6]))
+        if failed:
+            LOG.info("no candles for %s pair(s): %s",
+                     len(failed), ", ".join(failed[:8]))
 
         if best:
             await self._emit_signal(best_asset, best)
