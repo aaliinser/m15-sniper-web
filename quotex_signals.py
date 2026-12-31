@@ -95,6 +95,47 @@ def _env_bool(name: str, default: bool = True) -> bool:
     return raw.lower() not in ("0", "false", "no", "off")
 
 
+def normalize_proxy(raw: str) -> str:
+    """Accepts the proxy line in the shapes providers hand out.
+
+    host:port:user:pass | user:pass@host:port | host:port | full URL
+    Returns a normal http:// URL, or "" when there is nothing usable.
+    """
+    raw = (raw or "").strip()
+    if not raw:
+        return ""
+    if "://" in raw:
+        return raw
+    from urllib.parse import quote
+
+    # providers often show it as "host, port, user, password"
+    if "," in raw:
+        bits = [b.strip() for b in raw.split(",") if b.strip()]
+        if len(bits) >= 4 and bits[1].isdigit():
+            return (f"http://{quote(bits[2], safe='')}:{quote(':'.join(bits[3:]), safe='')}"
+                    f"@{bits[0]}:{bits[1]}")
+        if len(bits) == 2 and bits[1].isdigit():
+            return f"http://{bits[0]}:{bits[1]}"
+
+    if "@" in raw:
+        creds, host = raw.split("@", 1)
+        if ":" in creds:
+            user, _, pwd = creds.partition(":")
+            return f"http://{quote(user, safe='')}:{quote(pwd, safe='')}@{host}"
+
+    parts = raw.split(":")
+    if len(parts) >= 4 and parts[1].isdigit():
+        host, port = parts[0], parts[1]
+        user = parts[2]
+        pwd = ":".join(parts[3:])
+        return f"http://{quote(user, safe='')}:{quote(pwd, safe='')}@{host}:{port}"
+
+    if len(parts) == 2 and parts[1].isdigit():
+        return f"http://{raw}"
+
+    return raw
+
+
 def load_config() -> Dict[str, Any]:
     assets = [a.strip() for a in _env("QUOTEX_ASSETS", "").split(",") if a.strip()]
     # ENABLE_QUOTEX_FEED is the switch the earlier attempt left in Render; it
@@ -105,7 +146,7 @@ def load_config() -> Dict[str, Any]:
         "email": _env("QUOTEX_EMAIL"),
         "password": _env("QUOTEX_PASSWORD"),
         "host": _env("QUOTEX_HOST") or None,
-        "proxy": _env("QUOTEX_PROXY") or None,
+        "proxy": normalize_proxy(_env("QUOTEX_PROXY")) or None,
         "lang": _env("QUOTEX_LANG", "en") or "en",
         "strategy": _env("QUOTEX_STRATEGY", "EMA_RSI") or "EMA_RSI",
         "min_score": _env_int("QUOTEX_MIN_SCORE", 4),

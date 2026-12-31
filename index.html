@@ -2432,6 +2432,8 @@
     .qx-stat small { font-size:10px; color:var(--text-muted); }
     .qx-stat.qx-win span { color:var(--green); }
     .qx-stat.qx-loss span { color:var(--red); }
+    .qx-diag { font-weight:700; color:#fecaca; margin-bottom:4px; }
+    .qx-raw { font-size:10px; color:#fca5a5; opacity:.75; direction:ltr; text-align:left; word-break:break-word; }
     .qx-note { font-size:11px; color:#fca5a5; background:rgba(239,68,68,.08); border:1px solid rgba(239,68,68,.3);
                border-radius:8px; padding:8px; margin-bottom:10px; line-height:1.6; word-break:break-word; }
     .qx-list { display:flex; flex-direction:column; gap:8px; max-height:60vh; overflow-y:auto; }
@@ -2484,6 +2486,26 @@
           '<polyline fill="none" stroke="' + color + '" stroke-width="1.6" points="' + pts + '"/></svg>';
       }
 
+      function diagnose(text) {
+        const t = String(text || "").toLowerCase();
+        if (t.indexOf("cloudflare") >= 0 || t.indexOf("403") >= 0) {
+          return "كوتكس رفض اتصال السيرفر (حماية Cloudflare) — البوت بحاجة لبروكسي عشان يتصل.";
+        }
+        if (t.indexOf("verification code") >= 0 || t.indexOf("2fa") >= 0) {
+          return "كوتكس طلب رمز تحقق على الإيميل — لازم تأكيد مرة واحدة من جهاز موثوق.";
+        }
+        if (t.indexOf("quotex_email") >= 0 || t.indexOf("not_configured") >= 0 || t.indexOf("not set") >= 0) {
+          return "بيانات دخول كوتكس غير مضبوطة على السيرفر.";
+        }
+        if (t.indexOf("proxy") >= 0 || t.indexOf("tunnel") >= 0) {
+          return "البروكسي غير شغّال — تحقق من بيانات البروكسي.";
+        }
+        if (t.indexOf("timeout") >= 0 || t.indexOf("timed out") >= 0) {
+          return "انتهت مهلة الاتصال بكوتكس — سيُعاد المحاولة تلقائياً.";
+        }
+        return "تعذر الاتصال بكوتكس — سيُعاد المحاولة تلقائياً.";
+      }
+
       function card(sig) {
         const dir = sig.direction === "call" ? "call" : "put";
         const dirLabel = dir === "call" ? "🟢 CALL" : "🔴 PUT";
@@ -2531,8 +2553,13 @@
 
         const errBox = document.getElementById("qxError");
         const errText = status.last_error || status.telegram_error || "";
-        if (errText) { errBox.textContent = "⚠️ " + errText; errBox.style.display = "block"; }
-        else { errBox.style.display = "none"; }
+        if (errText) {
+          errBox.innerHTML = '<div class="qx-diag">' + diagnose(errText) + '</div>' +
+            '<div class="qx-raw">' + String(errText).replace(/[<>&]/g, function (c) {
+              return { "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c];
+            }) + '</div>';
+          errBox.style.display = "block";
+        } else { errBox.style.display = "none"; }
 
         const list = document.getElementById("qxList");
         list.innerHTML = signals.length
