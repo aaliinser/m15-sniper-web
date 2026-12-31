@@ -449,7 +449,10 @@
       });
   }
 
-  function plainLine(f) {
+  function plainLine(f, v) {
+    if (v && v.tradeable === false) {
+      return "المحرك ما لقى صفقة نظيفة على هذا الزوج الآن — " + (v.refusal || "الشروط غير مكتملة") + " الانتظار هنا قرار، مش عيب.";
+    }
     var buyers = Number(f.buyers_pct || 50);
     var trend = f.trend_1m_label || "عرضي";
     var room = (f.room_up_pips !== null && f.room_up_pips !== undefined) ? f.room_up_pips : null;
@@ -480,7 +483,6 @@
       html += '<button type="button" class="btn ghost sm" id="newAnalysisBtn" style="display:none;margin-top:8px;width:100%">🔄 تحليل جديد</button>';
     } else {
       html += '<div class="ans-row"><span>آخر سعر</span><b>' + fmtPrice(data.price, data.decimals) + "</b></div>";
-      html += '<div class="ans-row"><span>السبب</span><b>' + esc(v.refusal || "الشروط غير مكتملة") + "</b></div>";
       html += '<div class="refuse">🚫 ' + esc(v.refusal || "الشروط الفنية للدخول غير مكتملة، والأفضل الانتظار.") + "</div>";
     }
 
@@ -495,7 +497,7 @@
     bullets.slice(0, 6).forEach(function (b) { html += "<li>" + esc(b) + "</li>"; });
     html += "</ul>";
 
-    html += '<div class="ans-simple"><b>بساطة:</b> ' + esc(plainLine(f)) + "</div>";
+    html += '<div class="ans-simple"><b>بساطة:</b> ' + esc(plainLine(f, v)) + "</div>";
 
     html += '<div class="chart-wrap"><canvas id="ansChart" width="820" height="264"></canvas>' +
             '<div class="chart-cap"><span>فريم الدقيقة · آخر 60 شمعة</span><span>' +
