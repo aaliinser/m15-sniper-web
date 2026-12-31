@@ -1216,18 +1216,43 @@ def _ai_trend(fast_now, slow_now, slow_prev, close_now, slow_span):
 AI_TREND_LABELS = {"up": "صاعد", "down": "هابط", "flat": "عرضي"}
 
 
-def build_ai_facts(sym):
-    """يجمع كل الأرقام التي يبنى عليها القرار. يعيد (facts, err)."""
+def _ai_resample_5m(closed1):
+    """يبني شموع 5 دقائق من شموع الدقيقة — يوفّر نصف استهلاك البيانات في الفحص السريع."""
+    if closed1 is None or len(closed1) < 20:
+        return None
+    df = closed1.copy()
+    df["bucket"] = (df["open_ts"].astype("int64") // 300) * 300
+    grouped = df.groupby("bucket", sort=True)
+    out = grouped.agg(
+        open=("open", "first"),
+        high=("high", "max"),
+        low=("low", "min"),
+        close=("close", "last"),
+    ).reset_index().rename(columns={"bucket": "open_ts"})
+    out["open_dt_utc"] = pd.to_datetime(out["open_ts"], unit="s", utc=True)
+    return out[["open", "high", "low", "close", "open_dt_utc", "open_ts"]]
+
+
+def build_ai_facts(sym, light=False):
+    """يجمع كل الأرقام التي يبنى عليها القرار. يعيد (facts, err).
+    light=True يجلب شموع الدقيقة فقط ويبني منها فريم الخمس دقائق (نصف التكلفة)."""
     df1, err1, _ = fetch_candles(sym, "1M", outputsize=260, allow_stale=False)
     if err1 or df1 is None:
         return None, err1 or "تعذر جلب شموع الدقيقة."
-    df5, err5, _ = fetch_candles(sym, "5M", outputsize=260, allow_stale=False)
-    if err5 or df5 is None:
-        return None, err5 or "تعذر جلب شموع الخمس دقائق."
 
     closed1, live_price = filter_closed_candles(df1, "1M")
-    closed5, _ = filter_closed_candles(df5, "5M")
-    if len(closed1) < 60 or len(closed5) < 60:
+
+    if light:
+        closed5 = _ai_resample_5m(closed1)
+        if closed5 is None or len(closed5) < 30:
+            return None, "بيانات الخمس دقائق غير كافية."
+    else:
+        df5, err5, _ = fetch_candles(sym, "5M", outputsize=260, allow_stale=False)
+        if err5 or df5 is None:
+            return None, err5 or "تعذر جلب شموع الخمس دقائق."
+        closed5, _ = filter_closed_candles(df5, "5M")
+    min_5m = 30 if light else 60
+    if len(closed1) < 60 or len(closed5) < min_5m:
         return None, "بيانات الشموع غير كافية للتحليل الآن."
 
     ind1 = calculate_indicators(closed1)
@@ -1975,7 +2000,7 @@ def analyzer_page():
 
 
 def _ai_quick_verdict(sym):
-    facts, err = build_ai_facts(sym)
+    facts, err = build_ai_facts(sym, light=True)
     if err or not facts:
         return {"symbol": sym, "ok": False, "error": err or "data_error"}
     verdict = ai_decide(facts)
@@ -2015,7 +2040,7 @@ def api_ai_scan(force: int = Query(default=0)):
 
     results = []
     errors = {}
-    pace = float(os.environ.get("AI_SCAN_PACE", "1.2"))
+    pace = float(os.environ.get("AI_SCAN_PACE", "0.9"))
     deadline = now + float(os.environ.get("AI_SCAN_BUDGET", "55"))
 
     def _run_pair(sym):
