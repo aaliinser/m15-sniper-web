@@ -969,8 +969,15 @@ class QuotexSignalBot:
             return False
 
     def ingest_signals(self, items: List[Dict[str, Any]]) -> int:
-        """Merges signals pushed from another machine into the store."""
+        """Merges signals pushed from another machine into the store.
+
+        New signals and settled results are also mirrored to Telegram when the
+        bot token is configured on this server, so the runner on the user's PC
+        never has to hold the Telegram token.
+        """
         stored = 0
+        fresh: List[Dict[str, Any]] = []
+        settled: List[Dict[str, Any]] = []
         with self.lock:
             by_id = {s.get("id"): s for s in self.signals}
             for item in items:
@@ -980,18 +987,28 @@ class QuotexSignalBot:
                 if not sid:
                     continue
                 if sid in by_id:
+                    before = by_id[sid].get("status")
                     # an update may carry only the fields that changed
                     by_id[sid].update(item)
+                    after = by_id[sid].get("status")
+                    if before == "pending" and after in ("win", "loss", "even"):
+                        settled.append(dict(by_id[sid]))
                 elif item.get("asset") and item.get("direction"):
                     self._signal_seq += 1
                     item.setdefault("seq", self._signal_seq)
                     self.signals.append(item)
                     self.status["signals_total"] = int(self.status.get("signals_total", 0)) + 1
+                    fresh.append(dict(item))
                 else:
                     continue
                 stored += 1
             if stored:
                 self._save_to_disk()
+        for sig in fresh:
+            self._post_telegram(format_signal_message(sig))
+        for sig in settled:
+            if self.config.get("post_results"):
+                self._post_telegram(format_result_message(sig))
         return stored
 
     def _post_telegram(self, text: str) -> Tuple[bool, str]:
