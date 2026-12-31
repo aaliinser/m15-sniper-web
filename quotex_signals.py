@@ -999,7 +999,6 @@ class QuotexSignalBot:
         # so all pairs still get covered within a few cycles.
         offset = int(self.status.get("pair_offset") or 0) % len(pairs)
         ordered = pairs[offset:] + pairs[:offset]
-        self.status["pair_offset"] = (offset + 1) % len(pairs)
 
         per_pair = float(self.config.get("pair_timeout") or 20.0)
         deadline = time.time() + float(self.config.get("cycle_budget") or 240.0)
@@ -1026,6 +1025,10 @@ class QuotexSignalBot:
         self.status["cycles"] = int(self.status.get("cycles", 0)) + 1
         self.status["last_cycle_at"] = datetime.now(DISPLAY_TZ).isoformat(timespec="seconds")
         self.status["last_cycle_seconds"] = round(time.time() - started, 1)
+
+        # continue where this cycle stopped, so the budget covers every pair
+        # over the next few cycles instead of always rescanning the first ones
+        self.status["pair_offset"] = (offset + max(1, done)) % len(pairs)
 
         LOG.info(
             "cycle %s done: %s of %s pairs in %.0fs, best=%s",
