@@ -1074,6 +1074,8 @@ def api_scan(
 # If anything here fails, the Sniper app keeps working exactly as before:
 # the route still answers with a disabled state.
 # ==========================================================================
+from fastapi import Request  # used by the ingest route below
+
 try:
     import quotex_signals as _quotex_signals
 
@@ -1087,6 +1089,28 @@ try:
     def quotex_signals_scan():
         started = _quotex_signals.get_bot().force_cycle()
         return JSONResponse({"ok": True, "queued": bool(started)})
+
+    # Accepts signals from the PC runner. Disabled unless QUOTEX_INGEST_TOKEN
+    # is set in the environment, and it needs the matching header.
+    _QUOTEX_INGEST_TOKEN = os.environ.get("QUOTEX_INGEST_TOKEN", "").strip()
+
+    @app.post("/api/quotex/ingest")
+    @app.post("/quotex/ingest")
+    async def quotex_signals_ingest(request: Request):
+        token = request.headers.get("x-quotex-token", "")
+        if not _QUOTEX_INGEST_TOKEN or token != _QUOTEX_INGEST_TOKEN:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=403)
+        try:
+            payload = await request.json()
+        except Exception:
+            return JSONResponse({"ok": False, "error": "bad json"}, status_code=400)
+        items = payload.get("signals") if isinstance(payload, dict) else payload
+        if isinstance(items, dict):
+            items = [items]
+        if not isinstance(items, list):
+            return JSONResponse({"ok": False, "error": "expected signals list"}, status_code=400)
+        stored = _quotex_signals.get_bot().ingest_signals(items[:20])
+        return JSONResponse({"ok": True, "stored": stored})
 
     _quotex_loop_started = _quotex_signals.start_background()
     print(f"[quotex] signal loop start requested -> {_quotex_loop_started}")

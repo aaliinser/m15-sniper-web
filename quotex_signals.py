@@ -160,6 +160,8 @@ def load_config() -> Dict[str, Any]:
         "telegram_chat_id": _env("TELEGRAM_CHAT_ID", "-1005898344796") or "-1005898344796",
         "post_results": _env_bool("QUOTEX_POST_RESULTS", True),
         "data_file": _env("QUOTEX_DATA_FILE", "/tmp/quotex_signals.json"),
+        "push_url": _env("QUOTEX_PUSH_URL"),
+        "push_token": _env("QUOTEX_PUSH_TOKEN"),
     }
 
 
@@ -729,6 +731,7 @@ class QuotexSignalBot:
             "interval": [cfg.get("interval_min"), cfg.get("interval_max")],
             "min_score": cfg.get("min_score"),
             "telegram_configured": bool(cfg.get("telegram_token") and cfg.get("telegram_chat_id")),
+            "push_configured": bool(cfg.get("push_url")),
             "status": status,
             "signals": list(reversed(signals)),
             "server_time": datetime.now(DISPLAY_TZ).isoformat(timespec="seconds"),
@@ -934,6 +937,63 @@ class QuotexSignalBot:
         if best:
             await self._emit_signal(best_asset, best)
 
+    def _post_push(self, sig: Dict[str, Any]) -> bool:
+        """Sends one signal to the web page when push mode is configured.
+
+        Used by the PC runner: the engine runs on the user's machine and the
+        page only stores what arrives here.
+        """
+        url = self.config.get("push_url")
+        if not url:
+            return False
+        try:
+            import requests
+
+            resp = requests.post(
+                url,
+                json={"signals": [sig]},
+                headers={"X-Quotex-Token": self.config.get("push_token", "")},
+                timeout=20,
+            )
+            ok = resp.status_code == 200
+            with self.lock:
+                if ok:
+                    self.status["push_ok"] = int(self.status.get("push_ok", 0)) + 1
+                    self.status["push_error"] = ""
+                else:
+                    self.status["push_error"] = f"HTTP {resp.status_code}: {resp.text[:120]}"
+            return ok
+        except Exception as exc:
+            with self.lock:
+                self.status["push_error"] = f"{type(exc).__name__}: {exc}"[:200]
+            return False
+
+    def ingest_signals(self, items: List[Dict[str, Any]]) -> int:
+        """Merges signals pushed from another machine into the store."""
+        stored = 0
+        with self.lock:
+            by_id = {s.get("id"): s for s in self.signals}
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                sid = item.get("id")
+                if not sid:
+                    continue
+                if sid in by_id:
+                    # an update may carry only the fields that changed
+                    by_id[sid].update(item)
+                elif item.get("asset") and item.get("direction"):
+                    self._signal_seq += 1
+                    item.setdefault("seq", self._signal_seq)
+                    self.signals.append(item)
+                    self.status["signals_total"] = int(self.status.get("signals_total", 0)) + 1
+                else:
+                    continue
+                stored += 1
+            if stored:
+                self._save_to_disk()
+        return stored
+
     def _post_telegram(self, text: str) -> Tuple[bool, str]:
         """Posts only when a bot token is configured; silent otherwise."""
         if not (self.config.get("telegram_token") and self.config.get("telegram_chat_id")):
@@ -975,6 +1035,7 @@ class QuotexSignalBot:
 
         ok, err = self._post_telegram(format_signal_message(sig))
         self._update_signal(sig_id, telegram=ok)
+        self._post_push(sig)
 
     async def settle_pending(self) -> None:
         """Checks each pending signal against the candle of its entry minute."""
@@ -1007,8 +1068,10 @@ class QuotexSignalBot:
                 status = "win" if settle_price < entry_price else "loss"
             updated = self._update_signal(sig["id"], status=status,
                                           entry_price=entry_price, settle_price=settle_price)
-            if updated and self.config.get("post_results"):
-                self._post_telegram(format_result_message(updated))
+            if updated:
+                self._post_push(updated)
+                if self.config.get("post_results"):
+                    self._post_telegram(format_result_message(updated))
 
     async def _loop(self) -> None:
         self.running = True
