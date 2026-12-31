@@ -1915,6 +1915,80 @@ def api_ai_analyze(
 
     return JSONResponse(payload)
 
+@app.get("/api/ai/outcome")
+def api_ai_outcome(
+    symbol: str = Query(...),
+    entry_ts: int = Query(...),
+    expires_ts: int = Query(...),
+    direction: str = Query(default=""),
+):
+    """نتيجة صفقة منتهية: سعر الدخول = افتتاح شمعة الدقيقة عند وقت الدخول،
+    وسعر الإغلاق = إغلاق الشمعة المنتهية عند وقت الانتهاء."""
+    sym = normalize_symbol(str(symbol or "").strip().upper().replace("-", "/"))
+    if sym not in AI_PAIRS_11:
+        return JSONResponse({"ok": False, "error": "زوج غير مدعوم", "code": "unsupported_symbol"})
+    d = str(direction or "").strip().upper()
+    if d not in ("CALL", "PUT"):
+        return JSONResponse({"ok": False, "error": "اتجاه غير معروف", "code": "bad_direction"})
+    try:
+        entry_ts = int(entry_ts)
+        expires_ts = int(expires_ts)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "وقت غير صالح", "code": "bad_time"})
+
+    now = time.time()
+    if now < expires_ts + 3:
+        return JSONResponse({"ok": True, "status": "pending", "symbol": sym,
+                             "seconds_left": int(max(0, expires_ts - now))})
+
+    df, err, _ = fetch_candles(sym, "1M", outputsize=260, allow_stale=True)
+    if err or df is None:
+        return JSONResponse({"ok": False, "error": err or "تعذر جلب البيانات", "code": "data_error"})
+
+    ts_col = df["open_ts"].astype("int64")
+
+    def _row_at(ts):
+        rows = df[ts_col == int(ts)]
+        return rows.iloc[0] if len(rows) else None
+
+    entry_row = _row_at(entry_ts)
+    close_row = _row_at(expires_ts - 60)
+    if close_row is None:
+        oldest = int(ts_col.min()) if len(ts_col) else 0
+        if entry_ts < oldest:
+            return JSONResponse({"ok": True, "status": "unavailable", "symbol": sym,
+                                 "note": "الصفقة أقدم من نافذة البيانات المتاحة."})
+        return JSONResponse({"ok": True, "status": "pending", "symbol": sym,
+                             "seconds_left": 0, "note": "لم تُغلق شمعة الانتهاء بعد."})
+
+    decimals = get_price_decimals(sym)
+    entry_price = safe_float(entry_row.get("open"), 0.0) if entry_row is not None else safe_float(close_row.get("open"), 0.0)
+    close_price = safe_float(close_row.get("close"), 0.0)
+    if entry_price <= 0 or close_price <= 0:
+        return JSONResponse({"ok": True, "status": "pending", "symbol": sym, "seconds_left": 0})
+
+    diff = close_price - entry_price
+    if abs(diff) < 1e-12:
+        status = "draw"
+    elif d == "CALL":
+        status = "win" if diff > 0 else "loss"
+    else:
+        status = "win" if diff < 0 else "loss"
+
+    pip = ai_pip_size(sym)
+    return JSONResponse({
+        "ok": True,
+        "status": status,
+        "symbol": sym,
+        "direction": d,
+        "entry_ts": entry_ts,
+        "expires_ts": expires_ts,
+        "entry_price": _ai_round(entry_price, decimals),
+        "close_price": _ai_round(close_price, decimals),
+        "pips": _ai_round(diff / pip, 2),
+        "resolved_at": ai_local_label(expires_ts),
+    })
+
 
 @app.get("/api/ai/pairs")
 def api_ai_pairs():

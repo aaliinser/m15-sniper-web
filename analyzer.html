@@ -111,6 +111,25 @@
   .sig-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; font-size: 10.5px; color: var(--muted2); }
   .sig-foot .cd { font-family: monospace; font-size: 11.5px; color: var(--muted); }
 
+  .pill.win { background: rgba(16,185,129,.18); color: var(--green); }
+  .pill.loss { background: rgba(239,68,68,.18); color: var(--red); }
+  .sig-result {
+    margin-top: 9px; padding-top: 9px; border-top: 1px dashed rgba(42,58,86,.7);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 11px; font-family: "SF Mono", Consolas, monospace;
+  }
+  .sig-result.win { color: var(--green); }
+  .sig-result.loss { color: var(--red); }
+  .sig-result.draw { color: var(--muted); }
+  .ans-result {
+    margin-top: 10px; border-radius: 11px; padding: 10px 12px; font-size: 13px; font-weight: 800;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .ans-result.win { background: rgba(16,185,129,.12); border: 1px solid rgba(16,185,129,.35); color: var(--green); }
+  .ans-result.loss { background: rgba(239,68,68,.12); border: 1px solid rgba(239,68,68,.35); color: var(--red); }
+  .ans-result.draw { background: rgba(148,163,184,.12); border: 1px solid rgba(148,163,184,.3); color: var(--muted); }
+  .ans-result small { font-family: monospace; font-weight: 700; font-size: 11px; opacity: .9; }
+
   .empty { text-align: center; color: var(--muted2); font-size: 12.5px; padding: 26px 10px; line-height: 1.9; }
   .rej { margin-top: 6px; }
   .rej summary { font-size: 11.5px; color: var(--muted2); cursor: pointer; padding: 8px 0; }
@@ -670,6 +689,20 @@
       tx.textContent = "⏱ انتهى وقت الدخول";
       cd.textContent = "00:00";
       var card = $("answerCard");
+      if (card && !card.dataset.resolved) {
+        card.dataset.resolving = "1";
+        fetchOutcome(d.symbol, d.verdict.entry_ts, d.verdict.expires_ts, d.verdict.action).then(function (r) {
+          if (!r || !r.ok || r.status === "pending") { delete card.dataset.resolving; return; }
+          card.dataset.resolved = "1";
+          var res = card.querySelector(".ans-result");
+          if (!res) { res = document.createElement("div"); card.appendChild(res); }
+          res.className = "ans-result " + r.status;
+          res.innerHTML = r.status === "unavailable"
+            ? "<span>النتيجة غير متاحة</span>"
+            : "<span>" + (r.status === "win" ? "✅ ربحت الصفقة" : r.status === "loss" ? "❌ خسرت الصفقة" : "= تعادل") +
+              "</span><small>" + r.entry_price + " → " + r.close_price + "</small>";
+        });
+      }
       if (card && !card.querySelector(".newbtn")) {
         var nb = document.createElement("button");
         nb.type = "button";
@@ -787,7 +820,7 @@
     } else {
       var h = "";
       sigs.forEach(function (s) {
-        h += '<div class="sig-card ' + (s.action === "CALL" ? "call" : "put") + '" data-entry="' + s.entry_ts + '" data-exp="' + s.expires_ts + '">' +
+        h += '<div class="sig-card ' + (s.action === "CALL" ? "call" : "put") + '" data-entry="' + s.entry_ts + '" data-exp="' + s.expires_ts + '" data-symbol="' + esc(s.symbol) + '" data-dir="' + esc(s.action) + '">' +
           '<div class="sig-top"><span class="sig-pair" data-pair="' + esc(s.symbol) + '" title="اضغط لنسخ الزوج"><span class="flag">' + flagOf(s.symbol) + "</span>" + esc(s.symbol) + "</span>" +
           '<span class="pill wait">⏱ لم تبدأ</span></div>' +
           '<div class="sig-cols">' +
@@ -815,6 +848,60 @@
     tickScan();
   }
 
+  var outcomeCache = {};
+
+  function fetchOutcome(symbol, entryTs, expiresTs, direction) {
+    var key = symbol + "|" + entryTs + "|" + expiresTs + "|" + direction;
+    if (outcomeCache[key]) return Promise.resolve(outcomeCache[key]);
+    var url = "/api/ai/outcome?symbol=" + encodeURIComponent(symbol) +
+              "&entry_ts=" + encodeURIComponent(entryTs) +
+              "&expires_ts=" + encodeURIComponent(expiresTs) +
+              "&direction=" + encodeURIComponent(direction);
+    return fetch(url, { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d && d.ok && (d.status === "win" || d.status === "loss" || d.status === "draw" || d.status === "unavailable")) {
+          outcomeCache[key] = d;
+        }
+        return d;
+      })
+      .catch(function () { return { ok: false }; });
+  }
+
+  var RESULT_LABEL = { win: "✅ ربحت", loss: "❌ خسرت", draw: "= تعادل", unavailable: "—" };
+
+  function resolveCard(c) {
+    if (c.dataset.resolved || c.dataset.resolving) return;
+    c.dataset.resolving = "1";
+    fetchOutcome(c.dataset.symbol, c.dataset.entry, c.dataset.exp, c.dataset.dir).then(function (d) {
+      delete c.dataset.resolving;
+      if (!d || !d.ok || d.status === "pending") return;
+      c.dataset.resolved = "1";
+      var st = d.status;
+      var pill = c.querySelector(".pill");
+      if (pill) {
+        pill.className = "pill " + (st === "win" ? "win" : st === "loss" ? "loss" : "done");
+        pill.textContent = RESULT_LABEL[st] || "—";
+      }
+      var foot = c.querySelector(".sig-foot");
+      var row = c.querySelector(".sig-result");
+      if (!row && foot) {
+        row = document.createElement("div");
+        row.className = "sig-result " + st;
+        c.appendChild(row);
+      }
+      if (row) {
+        row.className = "sig-result " + st;
+        row.innerHTML = st === "unavailable"
+          ? "<span>النتيجة غير متاحة (بيانات قديمة)</span>"
+          : "<span>دخول " + d.entry_price + " → إغلاق " + d.close_price + "</span><span>" +
+            (d.pips > 0 ? "+" : "") + d.pips + " نقطة</span>";
+      }
+      var cd = c.querySelector(".cd");
+      if (cd) cd.textContent = "";
+    });
+  }
+
   function tickScan() {
     var cards = document.querySelectorAll("#signalList .sig-card");
     Array.prototype.forEach.call(cards, function (c) {
@@ -832,8 +919,11 @@
         if (cd) cd.textContent = mmss(exp - t);
         c.classList.remove("done");
       } else {
-        pill.className = "pill done"; pill.innerHTML = "✓ انتهت";
-        if (cd) cd.textContent = "00:00";
+        if (!c.dataset.resolved) {
+          pill.className = "pill done"; pill.innerHTML = "⏱ جارٍ الحساب…";
+          if (cd) cd.textContent = "00:00";
+          resolveCard(c);
+        }
         c.classList.add("done");
       }
     });
