@@ -54,9 +54,12 @@ LOG.setLevel(logging.INFO)
 try:
     from zoneinfo import ZoneInfo
 
-    DISPLAY_TZ = ZoneInfo("Asia/Hebron")
+    _DISPLAY_TZ_NAME = (os.environ.get("QUOTEX_DISPLAY_TZ") or "Asia/Hebron").strip()
+    DISPLAY_TZ = ZoneInfo(_DISPLAY_TZ_NAME)
 except Exception:  # pragma: no cover - zoneinfo always present on 3.9+
+    _DISPLAY_TZ_NAME = "Asia/Hebron"
     DISPLAY_TZ = timezone(timedelta(hours=2))
+UTC_TZ = timezone.utc
 
 MAX_KEPT_SIGNALS = 40
 CANDLE_HISTORY_FOR_CHART = 30
@@ -629,14 +632,17 @@ def send_telegram(text: str, token: str, chat_id: str) -> Tuple[bool, str]:
 
 def format_signal_message(sig: Dict[str, Any]) -> str:
     arrow = "🟢 CALL" if sig["direction"] == "call" else "🔴 PUT"
-    when = sig.get("entry_time_display", "")
+    entry = sig.get("entry_time_display", "")
+    expiry = sig.get("expiry_time_display", "")
+    utc = sig.get("entry_time_utc", "")
     return (
         f"<b>🎯 {sig['asset_label']}</b>\n"
-        f"{arrow} — {when}\n"
-        f"⏱ الإطار: 1 دقيقة\n"
+        f"{arrow}\n"
+        f"⏰ <b>دخول عند {entry}</b> — ينتهي {expiry} (دقيقة واحدة)\n"
+        f"🕒 غزة {entry} · UTC {utc}\n"
         f"💰 السعر: {sig['price']:.5f}\n"
         f"📊 الثقة: {sig['score']}/5 ({sig['strategy']})\n"
-        f"🔗 صفحة الإشارات: {sig.get('page_url', '')}"
+        f"🔗 {sig.get('page_url', '')}"
     )
 
 
@@ -660,6 +666,30 @@ def format_result_message(sig: Dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 # the bot
 # ---------------------------------------------------------------------------
+
+
+def _fill_entry_times(sig: Dict[str, Any]) -> None:
+    """Adds the timed-entry fields when a signal arrives without them.
+
+    Older runners send only entry_ts; the page and Telegram still need the
+    entry minute, the expiry minute and the UTC line.
+    """
+    try:
+        entry_ts = int(sig.get("entry_ts") or 0)
+    except (TypeError, ValueError):
+        entry_ts = 0
+    if not entry_ts:
+        return
+    entry = datetime.fromtimestamp(entry_ts, tz=DISPLAY_TZ)
+    expiry = entry + timedelta(minutes=1)
+    sig.setdefault("entry_time", entry.isoformat(timespec="seconds"))
+    sig.setdefault("entry_time_display", entry.strftime("%H:%M"))
+    sig.setdefault("entry_time_utc", entry.astimezone(UTC_TZ).strftime("%H:%M"))
+    sig.setdefault("expiry_minutes", 1)
+    sig.setdefault("expiry_time_display", expiry.strftime("%H:%M"))
+    sig.setdefault("expiry_time_utc", expiry.astimezone(UTC_TZ).strftime("%H:%M"))
+    sig.setdefault("expiry_ts", entry_ts + 60)
+    sig.setdefault("timezone_label", _DISPLAY_TZ_NAME)
 
 
 class QuotexSignalBot:
@@ -1021,6 +1051,7 @@ class QuotexSignalBot:
                     if before == "pending" and after in ("win", "loss", "even"):
                         settled.append(dict(by_id[sid]))
                 elif item.get("asset") and item.get("direction"):
+                    _fill_entry_times(item)
                     self._signal_seq += 1
                     item.setdefault("seq", self._signal_seq)
                     self.signals.append(item)
@@ -1066,7 +1097,14 @@ class QuotexSignalBot:
             "created_at": now.isoformat(timespec="seconds"),
             "entry_time": entry.isoformat(timespec="seconds"),
             "entry_time_display": entry.strftime("%H:%M"),
+            "entry_time_utc": entry.astimezone(UTC_TZ).strftime("%H:%M"),
             "entry_ts": int(entry.timestamp()),
+            # a Quotex binary trade on this signal runs for exactly one candle
+            "expiry_minutes": 1,
+            "expiry_time_display": (entry + timedelta(minutes=1)).strftime("%H:%M"),
+            "expiry_time_utc": (entry + timedelta(minutes=1)).astimezone(UTC_TZ).strftime("%H:%M"),
+            "expiry_ts": int(entry.timestamp()) + 60,
+            "timezone_label": _DISPLAY_TZ_NAME,
             "status": "pending",
             "settle_price": None,
             "entry_price": None,

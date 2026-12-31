@@ -2454,6 +2454,11 @@
     .qx-badge.loss { background:rgba(239,68,68,.15); color:var(--red); }
     .qx-badge.even, .qx-badge.unknown { background:rgba(148,163,184,.15); color:var(--text-muted); }
     .qx-spark { width:100%; height:34px; margin-top:6px; display:block; }
+    .qx-entry { font-size:12px; color:var(--text-main); background:rgba(245,158,11,.10); border:1px solid rgba(245,158,11,.25);
+                border-radius:8px; padding:4px 8px; margin:4px 0 6px; }
+    .qx-entry b { color:var(--gold); font-size:13px; }
+    .qx-when { font-size:11px; color:var(--text-muted); }
+    .qx-when.live { color:var(--red); font-weight:700; }
   </style>
 
   <script>
@@ -2506,17 +2511,46 @@
         return "تعذر الاتصال بكوتكس — سيُعاد المحاولة تلقائياً.";
       }
 
+      function timing(sig) {
+        const entry = Number(sig.entry_ts) || 0;
+        const expiry = Number(sig.expiry_ts) || (entry + 60);
+        if (!entry) return "";
+        return '<span class="qx-when" data-entry="' + entry + '" data-expiry="' + expiry + '"></span>';
+      }
+
+      function paintCountdowns() {
+        const now = Math.floor(Date.now() / 1000);
+        document.querySelectorAll(".qx-when[data-entry]").forEach(function (el) {
+          const entry = Number(el.getAttribute("data-entry"));
+          const expiry = Number(el.getAttribute("data-expiry"));
+          if (now < entry) {
+            const left = entry - now;
+            el.className = "qx-when";
+            el.textContent = left <= 90 ? "⏳ دخول بعد " + left + " ثانية" : "⏳ بعد " + Math.round(left / 60) + " دقيقة";
+          } else if (now < expiry) {
+            el.className = "qx-when live";
+            el.textContent = "🔴 جارية الآن — باقي " + (expiry - now) + " ثانية";
+          } else {
+            el.className = "qx-when";
+            el.textContent = "";
+          }
+        });
+      }
+
       function card(sig) {
         const dir = sig.direction === "call" ? "call" : "put";
         const dirLabel = dir === "call" ? "🟢 CALL" : "🔴 PUT";
         const status = sig.status || "pending";
         const price = typeof sig.price === "number" ? sig.price.toFixed(5) : "--";
+        const entry = sig.entry_time_display || "--";
+        const expiry = sig.expiry_time_display || "--";
         return '<div class="qx-card ' + dir + '">' +
           '<div class="qx-card-top"><span class="qx-asset">' + (sig.asset_label || sig.asset) + '</span>' +
           '<span class="qx-dir ' + dir + '">' + dirLabel + '</span></div>' +
-          '<div class="qx-card-row"><span>⏱ ' + (sig.entry_time_display || "--") +
-          ' · ثقة ' + (sig.score || 0) + '/5</span><span class="qx-price">' + price + '</span></div>' +
-          '<div class="qx-card-row" style="margin-top:4px;"><span>' + (sig.strategy || "") + '</span>' +
+          '<div class="qx-entry">⏰ دخول عند <b>' + entry + '</b> · ينتهي ' + expiry + ' (دقيقة)</div>' +
+          '<div class="qx-card-row"><span>ثقة ' + (sig.score || 0) + '/5 · ' + (sig.strategy || "") + '</span>' +
+          '<span class="qx-price">' + price + '</span></div>' +
+          '<div class="qx-card-row" style="margin-top:4px;">' + timing(sig) +
           '<span class="qx-badge ' + status + '">' + (badgeText[status] || status) + '</span></div>' +
           sparkline(sig.closes, dir) + '</div>';
       }
@@ -2572,6 +2606,7 @@
         list.innerHTML = signals.length
           ? signals.map(card).join("")
           : '<div class="qx-empty">بانتظار أول إشارة من بوت Quotex…</div>';
+        paintCountdowns();
       }
 
       function fail(message) {
@@ -2611,6 +2646,7 @@
 
       poll();
       setInterval(poll, POLL_MS);
+      setInterval(paintCountdowns, 1000);
     })();
   </script>
 </body>
