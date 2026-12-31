@@ -178,6 +178,9 @@ def load_config() -> Dict[str, Any]:
         # a pair's candle fetch can wait forever in pyquotex (no timeout there),
         # so every fetch is capped and the whole cycle has a time budget
         "pair_timeout": _env_float("QUOTEX_PAIR_TIMEOUT", 20.0),
+        # each candle method gets its own short cap, so a dead one falls
+        # through to the next method instead of eating the whole pair budget
+        "method_timeout": _env_float("QUOTEX_METHOD_TIMEOUT", 8.0),
         "cycle_budget": _env_float("QUOTEX_CYCLE_BUDGET", 240.0),
     }
 
@@ -951,15 +954,21 @@ class QuotexSignalBot:
         limit = CANDLE_HISTORY_FOR_CHART
         for candidate in pair_candidates(asset):
             for fn_name, args in (
-                ("get_candles", (candidate, None, limit, period)),
+                # per-asset storage in the library, so it cannot be clobbered
+                # by another pair; the old ws call keeps one slot for every
+                # asset and is the one that hangs, so it is tried second
                 ("get_candle_v2", (candidate, period)),
+                ("get_candles", (candidate, None, limit, period)),
                 ("get_realtime_candles", (candidate,)),
             ):
                 fn = getattr(self.client, fn_name, None)
                 if not callable(fn):
                     continue
                 try:
-                    resp = await self._maybe_await(fn(*args))
+                    resp = await asyncio.wait_for(
+                        self._maybe_await(fn(*args)),
+                        timeout=float(self.config.get("method_timeout") or 8.0),
+                    )
                     candles = normalize_candles(resp)
                     if len(candles) >= 15:
                         candles.sort(key=lambda c: c["timestamp"] or 0)
@@ -1010,10 +1019,14 @@ class QuotexSignalBot:
             if time.time() > deadline:
                 LOG.info("cycle budget reached after %s pairs", done)
                 break
+            pair_started = time.time()
             try:
                 result = await asyncio.wait_for(self.analyze_pair(asset), timeout=per_pair)
             except asyncio.TimeoutError:
-                LOG.warning("analyze %s timed out after %.0fs", asset, per_pair)
+                LOG.warning(
+                    "analyze %s timed out after %.0fs (cap %.0fs)",
+                    asset, time.time() - pair_started, per_pair,
+                )
                 continue
             except Exception as exc:
                 LOG.warning("analyze %s failed: %s", asset, exc)
