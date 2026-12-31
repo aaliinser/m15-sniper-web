@@ -766,6 +766,7 @@
         <button type="button" class="tab-btn active" data-tab="signals">🎯 مركز الإشارات</button>
         <button type="button" class="tab-btn" data-tab="capital">💰 رأس المال</button>
         <button type="button" class="tab-btn" data-tab="market">📊 قراءة السوق</button>
+        <button type="button" class="tab-btn" data-tab="quotex">🤖 بوت Quotex</button>
       </div>
 
       <div id="tab-signals" class="tab-content active">
@@ -944,6 +945,26 @@
         <div style="font-size:12px;color:var(--pink);font-weight:700;margin:12px 0 8px;">مستويات فيبوناتشي التلقائية</div>
         <div class="levels-list" id="fibLevelsList">
           <div style="color:var(--text-muted);font-size:12px;">افحص زوجاً لعرض مستويات فيبوناتشي.</div>
+        </div>
+      </div>
+
+      <div id="tab-quotex" class="tab-content">
+        <div class="qx-head">
+          <div class="qx-title">🤖 بوت Quotex — إشارات مباشرة</div>
+          <div class="qx-status"><span id="qxDot" class="qx-dot"></span><span id="qxStateText">جارٍ الاتصال…</span>
+            <button type="button" id="qxScanBtn" class="btn btn-gold" style="padding:3px 9px;font-size:11px;margin-right:6px;">🔍 فحص الآن</button>
+          </div>
+        </div>
+        <div class="qx-meta" id="qxMeta">—</div>
+        <div class="qx-stats">
+          <div class="qx-stat"><span id="qxTotal">0</span><small>إشارات</small></div>
+          <div class="qx-stat qx-win"><span id="qxWins">0</span><small>رابحة</small></div>
+          <div class="qx-stat qx-loss"><span id="qxLosses">0</span><small>خاسرة</small></div>
+          <div class="qx-stat"><span id="qxRate">0%</span><small>نسبة النجاح</small></div>
+        </div>
+        <div class="qx-note" id="qxError" style="display:none"></div>
+        <div class="qx-list" id="qxList">
+          <div class="qx-empty">بانتظار أول إشارة من بوت Quotex…</div>
         </div>
       </div>
     </aside>
@@ -2392,5 +2413,172 @@
       analyzeCurrentPair();
     })();
   </script>
+  <!-- ===== Quotex signals panel (added) ===== -->
+  <style>
+    /* the Quotex tab gets its own full-width row under the three existing tabs;
+       this selector only matches the new button, no existing rule is touched */
+    .tabs > .tab-btn[data-tab="quotex"] { grid-column: 1 / -1; }
+    .qx-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; }
+    .qx-title { font-size:14px; font-weight:800; color:var(--gold); }
+    .qx-status { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text-muted); }
+    .qx-dot { width:9px; height:9px; border-radius:50%; background:var(--text-muted); box-shadow:0 0 0 3px rgba(148,163,184,.15); }
+    .qx-dot.on { background:var(--green); box-shadow:0 0 0 3px rgba(16,185,129,.18); }
+    .qx-dot.warn { background:var(--gold); box-shadow:0 0 0 3px rgba(245,158,11,.18); }
+    .qx-dot.off { background:var(--red); box-shadow:0 0 0 3px rgba(239,68,68,.18); }
+    .qx-meta { font-size:11px; color:var(--text-muted); margin-bottom:10px; line-height:1.7; }
+    .qx-stats { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-bottom:10px; }
+    .qx-stat { background:var(--bg-card); border:1px solid var(--border); border-radius:10px; padding:8px 4px; text-align:center; }
+    .qx-stat span { display:block; font-size:15px; font-weight:800; color:var(--text-main); }
+    .qx-stat small { font-size:10px; color:var(--text-muted); }
+    .qx-stat.qx-win span { color:var(--green); }
+    .qx-stat.qx-loss span { color:var(--red); }
+    .qx-note { font-size:11px; color:#fca5a5; background:rgba(239,68,68,.08); border:1px solid rgba(239,68,68,.3);
+               border-radius:8px; padding:8px; margin-bottom:10px; line-height:1.6; word-break:break-word; }
+    .qx-list { display:flex; flex-direction:column; gap:8px; max-height:60vh; overflow-y:auto; }
+    .qx-empty { font-size:12px; color:var(--text-muted); text-align:center; padding:18px 6px; }
+    .qx-card { background:var(--bg-card); border:1px solid var(--border); border-radius:12px; padding:10px; }
+    .qx-card.call { border-right:3px solid var(--green); }
+    .qx-card.put { border-right:3px solid var(--red); }
+    .qx-card-top { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:6px; }
+    .qx-asset { font-size:13px; font-weight:800; color:var(--text-main); }
+    .qx-dir { font-size:11px; font-weight:800; padding:2px 8px; border-radius:20px; }
+    .qx-dir.call { background:rgba(16,185,129,.14); color:var(--green); }
+    .qx-dir.put { background:rgba(239,68,68,.14); color:var(--red); }
+    .qx-card-row { display:flex; align-items:center; justify-content:space-between; font-size:11px; color:var(--text-muted); }
+    .qx-price { font-family:monospace; color:var(--text-main); font-size:12px; }
+    .qx-badge { font-size:10px; font-weight:700; padding:1px 7px; border-radius:20px; }
+    .qx-badge.pending { background:rgba(59,130,246,.15); color:var(--blue); }
+    .qx-badge.win { background:rgba(16,185,129,.15); color:var(--green); }
+    .qx-badge.loss { background:rgba(239,68,68,.15); color:var(--red); }
+    .qx-badge.even, .qx-badge.unknown { background:rgba(148,163,184,.15); color:var(--text-muted); }
+    .qx-spark { width:100%; height:34px; margin-top:6px; display:block; }
+  </style>
+
+  <script>
+    (function () {
+      const ENDPOINT = "/api/quotex/signals";
+      const POLL_MS = 15000;
+      const stateText = {
+        running: "متصل — يفحص السوق",
+        starting: "جارٍ التشغيل…",
+        idle: "بانتظار التشغيل",
+        disconnected: "انقطع الاتصال بـ Quotex",
+        not_configured: "لم تُضبط بيانات الدخول بعد",
+        disabled: "البوت مُعطّل",
+        error: "خطأ في التشغيل"
+      };
+      const badgeText = { pending: "قيد الانتظار", win: "رابحة", loss: "خاسرة", even: "تعادل", unknown: "غير محسومة" };
+
+      function sparkline(values, direction) {
+        if (!values || values.length < 2) return "";
+        const w = 240, h = 34, pad = 2;
+        const min = Math.min.apply(null, values), max = Math.max.apply(null, values);
+        const span = (max - min) || 1;
+        const pts = values.map(function (v, i) {
+          const x = pad + (i * (w - pad * 2)) / (values.length - 1);
+          const y = h - pad - ((v - min) / span) * (h - pad * 2);
+          return x.toFixed(1) + "," + y.toFixed(1);
+        }).join(" ");
+        const color = direction === "call" ? "#10b981" : "#ef4444";
+        return '<svg class="qx-spark" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none">' +
+          '<polyline fill="none" stroke="' + color + '" stroke-width="1.6" points="' + pts + '"/></svg>';
+      }
+
+      function card(sig) {
+        const dir = sig.direction === "call" ? "call" : "put";
+        const dirLabel = dir === "call" ? "🟢 CALL" : "🔴 PUT";
+        const status = sig.status || "pending";
+        const price = typeof sig.price === "number" ? sig.price.toFixed(5) : "--";
+        return '<div class="qx-card ' + dir + '">' +
+          '<div class="qx-card-top"><span class="qx-asset">' + (sig.asset_label || sig.asset) + '</span>' +
+          '<span class="qx-dir ' + dir + '">' + dirLabel + '</span></div>' +
+          '<div class="qx-card-row"><span>⏱ ' + (sig.entry_time_display || "--") +
+          ' · ثقة ' + (sig.score || 0) + '/5</span><span class="qx-price">' + price + '</span></div>' +
+          '<div class="qx-card-row" style="margin-top:4px;"><span>' + (sig.strategy || "") + '</span>' +
+          '<span class="qx-badge ' + status + '">' + (badgeText[status] || status) + '</span></div>' +
+          sparkline(sig.closes, dir) + '</div>';
+      }
+
+      function render(data) {
+        const status = data.status || {};
+        const signals = data.signals || [];
+        const dot = document.getElementById("qxDot");
+        const label = document.getElementById("qxStateText");
+        if (!dot || !label) return;
+
+        let state = status.state || "idle";
+        if (!data.configured) state = "not_configured";
+        if (!data.enabled) state = "disabled";
+        dot.className = "qx-dot " + (state === "running" ? "on" : (state === "starting" || state === "idle" ? "warn" : "off"));
+        label.textContent = stateText[state] || state;
+
+        const interval = data.interval || [180, 300];
+        const meta = [];
+        meta.push("الاستراتيجية: " + (data.strategy || "--"));
+        meta.push("كل " + Math.round(interval[0] / 60) + "–" + Math.round(interval[1] / 60) + " دقيقة");
+        if (status.last_cycle_at) meta.push("آخر فحص: " + String(status.last_cycle_at).slice(11, 16));
+        if (status.pairs_scanned) meta.push("أزواج: " + status.pairs_scanned);
+        meta.push("تلغرام: " + (data.telegram_configured ? "مفعّل" : "غير مُعد"));
+        document.getElementById("qxMeta").textContent = meta.join(" · ");
+
+        const wins = signals.filter(function (s) { return s.status === "win"; }).length;
+        const losses = signals.filter(function (s) { return s.status === "loss"; }).length;
+        const settled = wins + losses;
+        document.getElementById("qxTotal").textContent = signals.length;
+        document.getElementById("qxWins").textContent = wins;
+        document.getElementById("qxLosses").textContent = losses;
+        document.getElementById("qxRate").textContent = settled ? Math.round((wins / settled) * 100) + "%" : "--";
+
+        const errBox = document.getElementById("qxError");
+        const errText = status.last_error || status.telegram_error || "";
+        if (errText) { errBox.textContent = "⚠️ " + errText; errBox.style.display = "block"; }
+        else { errBox.style.display = "none"; }
+
+        const list = document.getElementById("qxList");
+        list.innerHTML = signals.length
+          ? signals.map(card).join("")
+          : '<div class="qx-empty">بانتظار أول إشارة من بوت Quotex…</div>';
+      }
+
+      function fail(message) {
+        const dot = document.getElementById("qxDot");
+        const label = document.getElementById("qxStateText");
+        const errBox = document.getElementById("qxError");
+        if (dot) dot.className = "qx-dot off";
+        if (label) label.textContent = "تعذر قراءة حالة البوت";
+        if (errBox) { errBox.textContent = "⚠️ " + message; errBox.style.display = "block"; }
+      }
+
+      async function poll() {
+        try {
+          const resp = await fetch(ENDPOINT, { cache: "no-store" });
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+          render(await resp.json());
+        } catch (e) {
+          fail(e.message || String(e));
+        }
+      }
+
+      const scanBtn = document.getElementById("qxScanBtn");
+      if (scanBtn) {
+        scanBtn.addEventListener("click", async function () {
+          scanBtn.disabled = true;
+          scanBtn.textContent = "جارٍ الفحص…";
+          try {
+            await fetch("/api/quotex/scan", { method: "POST" });
+          } catch (_) {}
+          setTimeout(async function () {
+            await poll();
+            scanBtn.disabled = false;
+            scanBtn.textContent = "🔍 فحص الآن";
+          }, 6000);
+        });
+      }
+
+      poll();
+      setInterval(poll, POLL_MS);
+    })();
+  </script>
 </body>
 </html>
+

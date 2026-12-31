@@ -1068,7 +1068,53 @@ def api_scan(
         "note": note_msg
     })
 
+# ==========================================================================
+# Quotex signal bot (added) - signals only, never places trades.
+# Runs the analysis loop in a background thread and serves the page panel.
+# If anything here fails, the Sniper app keeps working exactly as before:
+# the route still answers with a disabled state.
+# ==========================================================================
+try:
+    import quotex_signals as _quotex_signals
+
+    @app.get("/api/quotex/signals")
+    @app.get("/quotex/signals")
+    def quotex_signals_state():
+        return JSONResponse(_quotex_signals.get_state())
+
+    @app.api_route("/api/quotex/scan", methods=["GET", "POST"])
+    @app.api_route("/quotex/scan", methods=["GET", "POST"])
+    def quotex_signals_scan():
+        started = _quotex_signals.get_bot().force_cycle()
+        return JSONResponse({"ok": True, "queued": bool(started)})
+
+    _quotex_loop_started = _quotex_signals.start_background()
+    print(f"[quotex] signal loop start requested -> {_quotex_loop_started}")
+
+except Exception as _quotex_exc:  # pragma: no cover
+    print(f"[quotex] signal bot unavailable: {_quotex_exc}")
+
+    @app.get("/api/quotex/signals")
+    @app.get("/quotex/signals")
+    def quotex_signals_unavailable():
+        return JSONResponse({
+            "ok": True,
+            "enabled": False,
+            "configured": False,
+            "running": False,
+            "signals": [],
+            "status": {"state": "error",
+                       "last_error": f"quotex module error: {_quotex_exc}"},
+        })
+
+    @app.api_route("/api/quotex/scan", methods=["GET", "POST"])
+    @app.api_route("/quotex/scan", methods=["GET", "POST"])
+    def quotex_signals_scan_unavailable():
+        return JSONResponse({"ok": False, "queued": False})
+
+
 if __name__ == "__main__":
     import uvicorn
     port = int(os.environ.get("PORT", 10000))
     uvicorn.run(app, host="0.0.0.0", port=port)
+
