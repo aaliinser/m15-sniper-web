@@ -175,6 +175,10 @@ def load_config() -> Dict[str, Any]:
         "include_otc": None if not _env("QUOTEX_INCLUDE_OTC") else _env_bool("QUOTEX_INCLUDE_OTC", True),
         # fixed seconds between cycles instead of a random 180-300
         "cycle_seconds": _env_int("QUOTEX_CYCLE_SECONDS", 0) or None,
+        # a pair's candle fetch can wait forever in pyquotex (no timeout there),
+        # so every fetch is capped and the whole cycle has a time budget
+        "pair_timeout": _env_float("QUOTEX_PAIR_TIMEOUT", 20.0),
+        "cycle_budget": _env_float("QUOTEX_CYCLE_BUDGET", 240.0),
     }
 
 
@@ -989,28 +993,45 @@ class QuotexSignalBot:
         pairs = await self.pick_pairs()
         self.status["pairs_scanned"] = len(pairs)
 
-        # the desktop bot analysed 5 pairs at a time in a thread pool
-        sem = asyncio.Semaphore(int(self.config.get("analyze_workers") or 5))
+        # One pair at a time: pyquotex stores the candles of every request in a
+        # single shared slot on the client, so parallel fetches overwrite each
+        # other and can wait forever. Rotate the start pair each cycle instead,
+        # so all pairs still get covered within a few cycles.
+        offset = int(self.status.get("pair_offset") or 0) % len(pairs)
+        ordered = pairs[offset:] + pairs[:offset]
+        self.status["pair_offset"] = (offset + 1) % len(pairs)
 
-        async def _one(asset: str):
-            async with sem:
-                try:
-                    return asset, await self.analyze_pair(asset)
-                except Exception as exc:
-                    LOG.warning("analyze %s failed: %s", asset, exc)
-                    return asset, None
-
-        results = await asyncio.gather(*[_one(a) for a in pairs])
+        per_pair = float(self.config.get("pair_timeout") or 20.0)
+        deadline = time.time() + float(self.config.get("cycle_budget") or 240.0)
 
         best: Optional[Dict[str, Any]] = None
         best_asset = ""
-        for asset, result in results:
+        done = 0
+        for asset in ordered:
+            if time.time() > deadline:
+                LOG.info("cycle budget reached after %s pairs", done)
+                break
+            try:
+                result = await asyncio.wait_for(self.analyze_pair(asset), timeout=per_pair)
+            except asyncio.TimeoutError:
+                LOG.warning("analyze %s timed out after %.0fs", asset, per_pair)
+                continue
+            except Exception as exc:
+                LOG.warning("analyze %s failed: %s", asset, exc)
+                continue
+            done += 1
             if result and (best is None or result["score"] > best["score"]):
                 best, best_asset = result, asset
 
         self.status["cycles"] = int(self.status.get("cycles", 0)) + 1
         self.status["last_cycle_at"] = datetime.now(DISPLAY_TZ).isoformat(timespec="seconds")
         self.status["last_cycle_seconds"] = round(time.time() - started, 1)
+
+        LOG.info(
+            "cycle %s done: %s of %s pairs in %.0fs, best=%s",
+            self.status.get("cycles"), done, len(ordered), time.time() - started,
+            ("%s score %s" % (best_asset, best.get("score"))) if best else "none",
+        )
 
         if best:
             await self._emit_signal(best_asset, best)
@@ -1047,10 +1068,13 @@ class QuotexSignalBot:
                     self.status["push_error"] = ""
                 else:
                     self.status["push_error"] = f"HTTP {resp.status_code}: {resp.text[:120]}"
+            if not ok:
+                LOG.warning("push failed: %s", self.status.get("push_error"))
             return ok
         except Exception as exc:
             with self.lock:
                 self.status["push_error"] = f"{type(exc).__name__}: {exc}"[:200]
+            LOG.warning("push failed: %s", self.status.get("push_error"))
             return False
 
     def ingest_signals(self, items: List[Dict[str, Any]]) -> int:
