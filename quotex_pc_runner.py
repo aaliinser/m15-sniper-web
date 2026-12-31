@@ -1,27 +1,17 @@
 """Runs the Quotex signal engine on this PC and feeds the web page.
 
-Signals only. It never places a trade.
+Signals only. It never places a trade and never touches your account balance.
 
-How to use
-----------
-1. Put this file and quotex_signals.py in the same folder.
-2. Create quotex_pc_config.json next to them:
+Quick start on Windows:
+  1. Double-click quotex_pc_runner.bat  (it installs the two small packages)
+  2. It creates quotex_pc_config.json and opens it for you
+  3. Fill in the four values, save, then double-click the .bat again
 
-   {
-     "email": "your-quotex-email",
-     "password": "your-quotex-password",
-     "push_url": "https://m15-sniper-web.onrender.com/api/quotex/ingest",
-     "push_token": "the token from Render"
-   }
+Keep the window open. Signals appear on the page, and in your Telegram
+channel when the server has the Telegram token.
 
-3. Install the two packages once:  pip install pyquotex requests
-4. Run:  python quotex_pc_runner.py
-
-Keep the window open. Signals appear on the page and, when the Telegram
-token is set on the server, in the Telegram channel too.
-
-The config file holds your broker login, so keep it to yourself and never
-upload it anywhere.
+quotex_pc_config.json holds your broker login. Keep it to yourself and
+never upload it anywhere.
 """
 
 import json
@@ -31,6 +21,22 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(HERE, "quotex_pc_config.json")
+
+TEMPLATE = {
+    "email": "",
+    "password": "",
+    "push_url": "https://m15-sniper-web.onrender.com/api/quotex/ingest",
+    "push_token": "",
+}
+
+
+def ensure_config():
+    """Creates the config file with empty fields the first time."""
+    if os.path.exists(CONFIG_PATH):
+        return False
+    with open(CONFIG_PATH, "w", encoding="utf-8") as fh:
+        json.dump(TEMPLATE, fh, indent=2)
+    return True
 
 
 def load_config():
@@ -52,22 +58,44 @@ def load_config():
     return config
 
 
+def pause(seconds=25):
+    try:
+        time.sleep(seconds)
+    except KeyboardInterrupt:
+        pass
+
+
 def main():
+    if ensure_config():
+        print("=" * 64)
+        print("First run: I created the settings file next to this script.")
+        print("")
+        print("  %s" % CONFIG_PATH)
+        print("")
+        print("Open it, fill in your Quotex email and password, paste the")
+        print("ingest token, save it, then run this again.")
+        print("=" * 64)
+        try:
+            if os.name == "nt":
+                os.startfile(CONFIG_PATH)  # noqa: S606 - opens Notepad for the user
+        except Exception:
+            pass
+        pause(30)
+        return 0
+
     config = load_config()
     missing = [k for k in ("email", "password", "push_url", "push_token") if not config.get(k)]
     if missing:
-        print("=" * 60)
-        print("Missing settings: %s" % ", ".join(missing))
-        print("Fill them in: %s" % CONFIG_PATH)
-        print("=" * 60)
-        time.sleep(15)
+        print("Still empty in quotex_pc_config.json: %s" % ", ".join(missing))
+        print("File: %s" % CONFIG_PATH)
+        pause(30)
         return 1
 
     try:
         import quotex_signals as qs
     except Exception as exc:
         print("quotex_signals.py must sit next to this file (%s)" % exc)
-        time.sleep(15)
+        pause(30)
         return 1
 
     engine_config = qs.load_config()
@@ -84,12 +112,12 @@ def main():
 
     bot = qs.QuotexSignalBot(engine_config)
     started = bot.start()
-    print("=" * 60)
-    print("Quotex signal engine starting on this PC")
-    print("Signals go to: %s" % config["push_url"])
-    print("Started: %s" % started)
-    print("Keep this window open. Press Ctrl+C to stop.")
-    print("=" * 60)
+    print("=" * 64)
+    print("Quotex signals running on this PC")
+    print("Sending to : %s" % config["push_url"])
+    print("Started    : %s" % started)
+    print("Leave this window open. Press Ctrl+C to stop.")
+    print("=" * 64)
 
     last_line = ""
     try:
@@ -103,7 +131,7 @@ def main():
                 status.get("cycles"),
                 status.get("signals_total"),
                 status.get("push_ok"),
-                ("error: " + str(status.get("last_error"))[:90]) if status.get("last_error") else "",
+                ("error: " + str(status.get("last_error"))[:100]) if status.get("last_error") else "",
             )
             if line != last_line:
                 print("[%s] %s" % (time.strftime("%H:%M:%S"), line))
