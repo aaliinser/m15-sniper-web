@@ -230,6 +230,47 @@
   .tb.active { color: var(--gold); background: rgba(245,158,11,.10); }
   .tb.active .ico { filter: drop-shadow(0 0 7px rgba(245,158,11,.45)); }
 
+  /* ---------- light theme (the reference tool's look) ---------- */
+  body.light {
+    --bg: #f2f5fa; --bg2: #ffffff; --panel: #ffffff; --card: #ffffff; --card2: #f5f8fd;
+    --border: #e2e8f1; --border2: #d3dbe7; --text: #0f172a; --muted: #5a6a80; --muted2: #8494a8;
+    background: radial-gradient(900px 480px at 50% -8%, #ffffff 0%, #eef2f9 60%);
+  }
+  body.light .hdr { background: linear-gradient(180deg, rgba(242,245,250,.99) 72%, rgba(242,245,250,.75)); }
+  body.light .tabbar { background: rgba(255,255,255,.98); }
+  body.light .composer { background: linear-gradient(180deg, rgba(242,245,250,0), rgba(242,245,250,.97) 40%); }
+  body.light .sig-card, body.light .answer, body.light .acc-card { box-shadow: 0 6px 20px rgba(15,23,42,.07); }
+  body.light .msg.bot { background: #ffffff; }
+  body.light .why { background: #f8fafc; }
+  body.light .chk .v { color: #334155; }
+  body.light .news-h, body.light .ans-line, body.light .sig-pair, body.light .why h4 { color: #0f172a; }
+  body.light .brand small, body.light .greet .hi { color: #8494a8; }
+  body.light .chartbox canvas { background: #ffffff; }
+
+  /* ---------- pair picker sheet ---------- */
+  .sheet-mask {
+    position: fixed; inset: 0; z-index: 40; background: rgba(4,8,16,.55);
+    display: none; align-items: flex-end; justify-content: center; backdrop-filter: blur(2px);
+  }
+  .sheet-mask.on { display: flex; }
+  .sheet {
+    width: 100%; max-width: 430px; background: var(--panel); border-top-left-radius: 20px; border-top-right-radius: 20px;
+    border-top: 1px solid var(--border); padding: 14px 14px 22px;
+  }
+  .sheet h5 { font-size: 12px; color: var(--muted2); font-weight: 800; margin-bottom: 10px; text-align: center; }
+  .sheet-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .sheet-item {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 11px 10px;
+    font-family: monospace; font-size: 13px; font-weight: 800; color: var(--text); cursor: pointer;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .sheet-item:active { border-color: var(--gold); }
+  .pickbtn {
+    width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--border2);
+    background: var(--panel); color: var(--muted); font-size: 15px; display: grid; place-items: center; cursor: pointer;
+  }
+  .newbtn { margin-top: 9px; }
+
   .spin { display: inline-block; width: 13px; height: 13px; border: 2px solid rgba(255,255,255,.22); border-top-color: #fff; border-radius: 50%; animation: sp .7s linear infinite; vertical-align: -2px; }
   @keyframes sp { to { transform: rotate(360deg); } }
 </style>
@@ -244,6 +285,7 @@
     </div>
     <div class="hdr-right">
       <span class="dot" id="hdrDot"></span>
+      <button type="button" class="iconbtn" id="themeBtn" title="الوضع الفاتح/الداكن">🌙</button>
       <a class="iconbtn" href="/" title="الصفحة الرئيسية">⌂</a>
     </div>
   </header>
@@ -325,8 +367,16 @@
   </main>
 
   <div class="composer" id="composer">
+    <button type="button" class="pickbtn" id="pickBtn" title="اختر الزوج">☰</button>
     <input id="askInput" type="text" placeholder="اكتب: حلل EUR/USD …" autocomplete="off" enterkeyhint="send" />
     <button type="button" id="sendBtn" aria-label="إرسال">➤</button>
+  </div>
+
+  <div class="sheet-mask" id="sheetMask">
+    <div class="sheet">
+      <h5>اختر الزوج</h5>
+      <div class="sheet-grid" id="sheetGrid"></div>
+    </div>
   </div>
 
   <nav class="tabbar">
@@ -352,6 +402,39 @@
   var state = { pair: "EUR/USD", answer: null, scan: null, newsLoaded: false, reqSeq: 0 };
 
   function $(id) { return document.getElementById(id); }
+
+  /* theme */
+  function applyTheme(light) {
+    document.body.classList.toggle("light", !!light);
+    $("themeBtn").textContent = light ? "☀️" : "🌙";
+    try { localStorage.setItem("m15-theme", light ? "light" : "dark"); } catch (e) {}
+    if (state.answer) drawChart(state.answer);
+  }
+  try { if (localStorage.getItem("m15-theme") === "light") applyTheme(true); } catch (e) {}
+  $("themeBtn").addEventListener("click", function () {
+    applyTheme(!document.body.classList.contains("light"));
+  });
+
+  /* pair picker */
+  var sheetBuilt = false;
+  function buildSheet() {
+    if (sheetBuilt) return;
+    sheetBuilt = true;
+    var g = $("sheetGrid");
+    PAIRS.forEach(function (p) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "sheet-item";
+      b.innerHTML = '<span>' + flagOf(p) + "</span>" + p;
+      b.addEventListener("click", function () {
+        $("sheetMask").classList.remove("on");
+        ask("حلل " + p);
+      });
+      g.appendChild(b);
+    });
+  }
+  $("pickBtn").addEventListener("click", function () { buildSheet(); $("sheetMask").classList.add("on"); });
+  $("sheetMask").addEventListener("click", function (e) { if (e.target === $("sheetMask")) $("sheetMask").classList.remove("on"); });
   function nowSec() { return Date.now() / 1000; }
   function pad(n) { return (n < 10 ? "0" : "") + n; }
   function mmss(s) { s = Math.max(0, Math.round(s)); return pad(Math.floor(s / 60)) + ":" + pad(s % 60); }
@@ -535,6 +618,15 @@
       st.classList.add("over");
       tx.textContent = "⏱ انتهى وقت الدخول";
       cd.textContent = "00:00";
+      var card = $("answerCard");
+      if (card && !card.querySelector(".newbtn")) {
+        var nb = document.createElement("button");
+        nb.type = "button";
+        nb.className = "btn primary sm block newbtn";
+        nb.textContent = "🔄 اطلب تحليلاً جديداً";
+        nb.addEventListener("click", function () { ask("حلل " + (d.symbol || state.pair)); });
+        card.appendChild(nb);
+      }
     }
   }
 
