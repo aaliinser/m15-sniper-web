@@ -245,8 +245,8 @@
   <main id="view-analyst" class="view">
     <div class="pair-chips" id="pairChips"></div>
     <div class="ask-row">
-      <input id="pairSearch" type="text" placeholder="اكتب اسم الزوج… مثال: EUR/USD" autocomplete="off" />
-      <button type="button" class="btn primary" id="analyzeBtn">حلّل</button>
+      <input id="pairSearch" type="text" placeholder="اكتب: حلل EUR/USD … أو حلل اليورو دولار" autocomplete="off" />
+      <button type="button" class="btn primary" id="analyzeBtn">أرسل</button>
     </div>
 
     <div class="bubble user" id="askBubble" style="display:none"></div>
@@ -373,32 +373,60 @@
   $("pairSearch").addEventListener("keydown", function (e) {
     if (e.key === "Enter") { trySearchPair(); }
   });
+  var AR_CURRENCIES = [
+    ["يورو", "EUR"], ["دولار", "USD"], ["جنيه", "GBP"], ["باوند", "GBP"], ["استرليني", "GBP"],
+    ["أسترليني", "GBP"], ["ين", "JPY"], ["فرنك", "CHF"], ["استرالي", "AUD"], ["أسترالي", "AUD"],
+    ["كندي", "CAD"], ["نيوزيلندي", "NZD"], ["نيوزلندي", "NZD"]
+  ];
+
+  function parsePairFromText(text) {
+    var t = String(text || "").toUpperCase();
+    // 1) رمز مباشر: EUR/USD أو EURUSD أو EUR-USD
+    var m = t.match(/([A-Z]{3})\s*[\/\-\s]?\s*([A-Z]{3})/);
+    if (m) {
+      var cand = m[1] + "/" + m[2];
+      if (PAIRS.indexOf(cand) !== -1) return cand;
+    }
+    // 2) أسماء عربية للعملات
+    var src = String(text || "");
+    var found = [];
+    AR_CURRENCIES.forEach(function (pair) {
+      var word = pair[0];
+      var re = new RegExp("(?:^|[\\s،,.!؟?])(?:ال)?" + word + "(?:$|[\\s،,.!؟?])");
+      if (re.test(src) && found.indexOf(pair[1]) === -1) found.push(pair[1]);
+    });
+    if (found.length >= 2) {
+      var a = found[0], b = found[1];
+      if (PAIRS.indexOf(a + "/" + b) !== -1) return a + "/" + b;
+      if (PAIRS.indexOf(b + "/" + a) !== -1) return b + "/" + a;
+    }
+    return null;
+  }
+
   function trySearchPair() {
-    var raw = ($("pairSearch").value || "").toUpperCase().replace(/\s+/g, "").replace("-", "/").replace("_", "/");
-    if (!raw) return;
-    if (raw.indexOf("/") === -1 && raw.length === 6) raw = raw.slice(0, 3) + "/" + raw.slice(3);
-    if (PAIRS.indexOf(raw) === -1) {
+    var text = ($("pairSearch").value || "").trim();
+    if (!text) { analyze(false); return; }
+    var pair = parsePairFromText(text);
+    if (!pair) {
       $("answerWrap").innerHTML = '<div class="bubble bot" style="border-color:rgba(239,68,68,.35);color:#fca5a5">' +
-        "هذا الزوج غير مشمول. المتاح: " + esc(PAIRS.join(" · ")) + "</div>";
+        "ما قدرت أطلع الزوج من رسالتك. اكتب مثلاً: حلل EUR/USD — أو حلل اليورو دولار.<br>المتاح: " +
+        esc(PAIRS.join(" · ")) + "</div>";
       return;
     }
-    state.pair = raw;
-    setChipActive(raw);
+    state.pair = pair;
+    setChipActive(pair);
     $("pairSearch").value = "";
-    analyze(false);
+    analyze(false, text);
   }
 
   /* ---------------- analyze ---------------- */
   var analyzeBtn = $("analyzeBtn");
-  analyzeBtn.addEventListener("click", function () {
-    if (($("pairSearch").value || "").trim()) { trySearchPair(); return; }
-    analyze(false);
-  });
+  analyzeBtn.addEventListener("click", function () { trySearchPair(); });
 
-  function analyze(force) {
+  function analyze(force, typedText) {
     var pair = state.pair;
     $("askBubble").style.display = "block";
-    $("askBubble").textContent = "حلّل " + pair + " وأعطني الصفقة.";
+    $("askBubble").textContent = typedText || ("حلّل " + pair + " وأعطني الصفقة.");
     $("analystEmpty").style.display = "none";
     $("answerWrap").innerHTML = '<div class="bubble bot"><span class="spin"></span> المحرك يقرأ الشموع…</div>';
     analyzeBtn.disabled = true;
@@ -603,6 +631,8 @@
     else if (f.breakout_dn) tag = "كسر لأسفل";
     else if (f.cross_up) tag = "تقاطع صاعد";
     else if (f.cross_dn) tag = "تقاطع هابط";
+    else if (f.strong_candle_up) tag = "دفع صاعد";
+    else if (f.strong_candle_dn) tag = "دفع هابط";
     if (tag) {
       ctx.font = "bold 18px sans-serif";
       var tw = ctx.measureText(tag).width + 22;
@@ -665,7 +695,7 @@
               (s.action === "CALL" ? "↑ CALL" : "↓ PUT") + "</b></div>" +
           "</div>" +
           '<div class="bar"><i style="width:0%"></i></div>' +
-          '<div class="sig-foot"><span>' + esc(s.strength || "") + " · " + (s.score || 0) + "%</span><span class="cd">--:--</span></div>" +
+          '<div class="sig-foot"><span>' + esc(s.strength || "") + ' · ' + (s.score || 0) + '%</span><span class="cd">--:--</span></div>' +
         "</div>";
       });
       box.innerHTML = html;

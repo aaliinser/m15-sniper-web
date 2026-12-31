@@ -1365,6 +1365,12 @@ def build_ai_facts(sym):
         "momentum": _ai_round(momentum, 3),
         "breakout_up": bool(breakout_up),
         "breakout_dn": bool(breakout_dn),
+        "live_breakout_up": bool(price > last_high),
+        "live_breakout_dn": bool(price < last_low),
+        "strong_candle_up": bool(momentum >= 0.55 and safe_float(last1.get("close"), 0.0) > safe_float(last1.get("open"), 0.0)
+                                 and safe_float(last1.get("close"), 0.0) > safe_float(sma5_1.iloc[-1], 0.0)),
+        "strong_candle_dn": bool(momentum >= 0.55 and safe_float(last1.get("close"), 0.0) < safe_float(last1.get("open"), 0.0)
+                                 and safe_float(last1.get("close"), 0.0) < safe_float(sma5_1.iloc[-1], 0.0)),
         "cross_up": bool(cross_up),
         "cross_dn": bool(cross_dn),
         "trend_1m": trend_1m,
@@ -1402,7 +1408,7 @@ def build_ai_facts(sym):
 
 
 def ai_decide(facts):
-    """محرك القرار الحتمي. يعيد dict فيه القرار ووقت الدخول والمدة أو سبب الرفض."""
+    """محرك القرار الحتمي: يحدد الاتجاه ثم وقت الدخول والمدة، أو يرفض مع سبب محدد."""
     checks = []
 
     def add(name, ok, value, fail_note=""):
@@ -1420,76 +1426,102 @@ def ai_decide(facts):
     room_up = facts.get("room_up_pips")
     room_dn = facts.get("room_dn_pips")
 
+    fresh = add("البيانات حديثة", age <= 150, f"عمر آخر شمعة {age} ثانية",
+                "بيانات الشموع متأخرة — لا نعطي قراراً على سعر قديم.")
     alive = add("التقلب كافٍ للحركة", atr_p >= 0.55, f"ATR الدقيقة {atr_p:.1f} نقطة",
                 "السوق شبه ميت — الحركة أقل من الحد الأدنى للدخول.")
     trendish = add("السوق ليس عرضياً", (efficiency >= 0.28) or (adx5 >= 20.0),
                    f"كفاءة الحركة {efficiency * 100:.0f}% · ADX {adx5:.0f}",
                    "الزوج متذبذب بلا اتجاه واضح — هذا النوع من السوق يأكل الصفقات.")
-    fresh = add("البيانات حديثة", age <= 150, f"عمر آخر شمعة {age} ثانية",
-                "بيانات الشموع متأخرة — لا نعطي قراراً على سعر قديم.")
 
-    call_core = (trend1 == "up") and (trend5 != "down") and (safe_float(facts.get("sma5_1m"), 0) > safe_float(facts.get("sma20_1m"), 0))
-    put_core = (trend1 == "down") and (trend5 != "up") and (safe_float(facts.get("sma5_1m"), 0) < safe_float(facts.get("sma20_1m"), 0))
-    add("اتجاه متوافق بين الفريمين",
-        call_core or put_core,
-        f"دقيقة: {facts.get('trend_1m_label')} · 5 دقائق: {facts.get('trend_5m_label')}",
-        "لا يوجد اتجاه واضح متوافق بين فريم الدقيقة وفريم الخمس دقائق.")
-
-    trigger_up = bool(facts.get("breakout_up")) or bool(facts.get("cross_up"))
-    trigger_dn = bool(facts.get("breakout_dn")) or bool(facts.get("cross_dn"))
-    add("شرط الدخول محقق (كسر أو تقاطع)", trigger_up or trigger_dn,
-        "كسر" if (facts.get("breakout_up") or facts.get("breakout_dn")) else ("تقاطع" if (facts.get("cross_up") or facts.get("cross_dn")) else "لا شيء"),
-        "لم يتحقق شرط الكسر أو التقاطع بعد — الدخول الآن بلا سبب فني.")
-
-    rsi_call_ok = 40.0 <= rsi1 <= 78.0
-    rsi_put_ok = 22.0 <= rsi1 <= 60.0
-    add("RSI ليس في منطقة انعكاس", rsi_call_ok or rsi_put_ok, f"RSI {rsi1:.0f}",
-        "RSI في منطقة تشبع — احتمال انعكاس سريع ضد الصفقة.")
-
-    strength_call_ok = buyers >= 52.0
-    strength_put_ok = buyers <= 48.0
-    add("قوة المشترين/البائعين مع الاتجاه", strength_call_ok or strength_put_ok,
-        f"مشترون {buyers:.0f}% · بائعون {100 - buyers:.0f}%",
-        "قوة الشموع ضد الاتجاه المطلوب — لا نأخذ صفقة ضد الدفع الحالي.")
-
-    min_room = max(0.6 * atr_p, 0.8)
-    room_call_ok = (room_up is None) or (safe_float(room_up, 0.0) >= min_room)
-    room_put_ok = (room_dn is None) or (safe_float(room_dn, 0.0) >= min_room)
-    if trend1 == "up":
-        room_ok = room_call_ok
-    elif trend1 == "down":
-        room_ok = room_put_ok
+    if trend1 == "up" and trend5 != "down":
+        cand = "CALL"
+    elif trend1 == "down" and trend5 != "up":
+        cand = "PUT"
     else:
-        room_ok = room_call_ok and room_put_ok
-    add("مساحة كافية قبل الدعم/المقاومة", room_ok,
-        f"أعلى {safe_float(room_up, 0):.1f} نقطة · أسفل {safe_float(room_dn, 0):.1f} نقطة",
-        "المقاومة أو الدعم قريب جداً — لا مساحة للحركة خلال مدة الصفقة.")
+        cand = None
 
-    call_ok = alive and trendish and fresh and call_core and trigger_up and rsi_call_ok and strength_call_ok and room_call_ok
-    put_ok = alive and trendish and fresh and put_core and trigger_dn and rsi_put_ok and strength_put_ok and room_put_ok
+    dir_ok = add("اتجاه متوافق بين الفريمين", cand is not None,
+                 f"دقيقة: {facts.get('trend_1m_label')} · 5 دقائق: {facts.get('trend_5m_label')}",
+                 "لا يوجد اتجاه واضح متوافق بين فريم الدقيقة وفريم الخمس دقائق.")
 
-    base_score = 62.0
-    base_score += min(10.0, safe_float(facts.get("momentum"), 0.0) * 14.0)
+    if cand == "CALL":
+        trigger = (bool(facts.get("breakout_up")) or bool(facts.get("cross_up"))
+                   or bool(facts.get("strong_candle_up")) or bool(facts.get("live_breakout_up")))
+        trigger_txt = ("كسر مباشر لأعلى" if facts.get("live_breakout_up") else
+                       ("كسر لأعلى" if facts.get("breakout_up") else
+                        ("تقاطع صاعد" if facts.get("cross_up") else
+                         ("شمعة دفع صاعدة" if facts.get("strong_candle_up") else "لا شيء"))))
+    elif cand == "PUT":
+        trigger = (bool(facts.get("breakout_dn")) or bool(facts.get("cross_dn"))
+                   or bool(facts.get("strong_candle_dn")) or bool(facts.get("live_breakout_dn")))
+        trigger_txt = ("كسر مباشر لأسفل" if facts.get("live_breakout_dn") else
+                       ("كسر لأسفل" if facts.get("breakout_dn") else
+                        ("تقاطع هابط" if facts.get("cross_dn") else
+                         ("شمعة دفع هابطة" if facts.get("strong_candle_dn") else "لا شيء"))))
+    else:
+        trigger = False
+        trigger_txt = "لا اتجاه"
+
+    trig_ok = add("شرط الدخول محقق (كسر أو تقاطع)", trigger, trigger_txt,
+                  "لم يتحقق شرط الكسر أو التقاطع بعد — الدخول الآن بلا سبب فني.")
+
+    if cand == "CALL":
+        rsi_ok = add("RSI ليس في منطقة انعكاس", 40.0 <= rsi1 <= 78.0, f"RSI {rsi1:.0f}",
+                     "RSI في منطقة تشبع شرائي — احتمال انعكاس هابط ضد الصفقة.")
+        str_ok = add("قوة المشترين مع الاتجاه", buyers >= 52.0,
+                     f"مشترون {buyers:.0f}% · بائعون {100 - buyers:.0f}%",
+                     "قوة الشموع ضد الاتجاه — البائعون ما زالوا مسيطرين.")
+        min_room = max(0.6 * atr_p, 0.8)
+        room_ok = add("مساحة كافية قبل المقاومة",
+                      (room_up is None) or (safe_float(room_up, 0.0) >= min_room),
+                      f"المقاومة على {safe_float(room_up, 0):.1f} نقطة",
+                      "المقاومة قريبة جداً — لا مساحة للحركة خلال مدة الصفقة.")
+    elif cand == "PUT":
+        rsi_ok = add("RSI ليس في منطقة انعكاس", 22.0 <= rsi1 <= 60.0, f"RSI {rsi1:.0f}",
+                     "RSI في منطقة تشبع بيعي — احتمال انعكاس صاعد ضد الصفقة.")
+        str_ok = add("قوة البائعين مع الاتجاه", buyers <= 48.0,
+                     f"بائعون {100 - buyers:.0f}% · مشترون {buyers:.0f}%",
+                     "قوة الشموع ضد الاتجاه — المشترون ما زالوا مسيطرين.")
+        min_room = max(0.6 * atr_p, 0.8)
+        room_ok = add("مساحة كافية قبل الدعم",
+                      (room_dn is None) or (safe_float(room_dn, 0.0) >= min_room),
+                      f"الدعم على {safe_float(room_dn, 0):.1f} نقطة",
+                      "الدعم قريب جداً — لا مساحة للحركة خلال مدة الصفقة.")
+    else:
+        rsi_ok = add("RSI ليس في منطقة انعكاس", False, f"RSI {rsi1:.0f}", "لا اتجاه لتقييم RSI مقابله.")
+        str_ok = add("قوة المشترين/البائعين مع الاتجاه", False,
+                     f"مشترون {buyers:.0f}% · بائعون {100 - buyers:.0f}%", "لا اتجاه لتقييم القوة مقابله.")
+        room_ok = add("مساحة كافية قبل الدعم/المقاومة", False,
+                      f"أعلى {safe_float(room_up, 0):.1f} · أسفل {safe_float(room_dn, 0):.1f} نقطة",
+                      "لا اتجاه لتقييم المساحة.")
+
+    tradeable = fresh and alive and trendish and dir_ok and trig_ok and rsi_ok and str_ok and room_ok
+
+    score = 62.0
+    score += min(10.0, safe_float(facts.get("momentum"), 0.0) * 14.0)
     if trend1 == trend5:
-        base_score += 8.0
+        score += 8.0
     if facts.get("breakout_up") or facts.get("breakout_dn"):
-        base_score += 6.0
+        score += 6.0
+    if facts.get("strong_candle_up") or facts.get("strong_candle_dn"):
+        score += 3.0
     if efficiency > 0.45:
-        base_score += 5.0
-    base_score += min(6.0, atr_p)
+        score += 5.0
+    score += min(6.0, atr_p)
+    if cand == "CALL" and rsi1 > 60:
+        score -= 3.0
+    if cand == "PUT" and rsi1 < 40:
+        score -= 3.0
+    score = max(40.0, min(95.0, score))
 
-    now = time.time()
-    entry_ts = (int(now) // 60 + 1) * 60
-    if entry_ts - now < AI_ENTRY_LEAD_SECONDS:
-        entry_ts += 60
-
-    if not (call_ok or put_ok):
+    if not tradeable:
         failed = [c for c in checks if not c["ok"]]
         reason = failed[0]["note"] if failed else "الشروط الفنية للدخول غير مكتملة."
         return {
             "action": "NONE",
             "tradeable": False,
-            "score": _ai_int(min(95.0, base_score), 0),
+            "score": _ai_int(score, 0),
             "strength": "—",
             "refusal": reason,
             "failed_checks": [c["name"] for c in failed],
@@ -1499,13 +1531,10 @@ def ai_decide(facts):
             "checks": checks,
         }
 
-    action = "CALL" if (call_ok and not put_ok) else ("PUT" if (put_ok and not call_ok) else ("CALL" if trend1 == "up" else "PUT"))
-    score = min(95.0, base_score)
-    if action == "CALL" and rsi1 > 60:
-        score -= 3.0
-    if action == "PUT" and rsi1 < 40:
-        score -= 3.0
-    score = max(55.0, score)
+    now = time.time()
+    entry_ts = (int(now) // 60 + 1) * 60
+    if entry_ts - now < AI_ENTRY_LEAD_SECONDS:
+        entry_ts += 60
 
     if score >= 80 and atr_p >= 1.0:
         duration = 3
@@ -1524,7 +1553,7 @@ def ai_decide(facts):
         strength = "ضعيفة"
 
     return {
-        "action": action,
+        "action": cand,
         "tradeable": True,
         "score": _ai_int(score, 0),
         "strength": strength,
@@ -1930,7 +1959,7 @@ def api_ai_health():
 # ==========================================
 AI_SCAN_CACHE = {"at": 0.0, "payload": None}
 AI_SCAN_LOCK = threading.Lock()
-AI_SCAN_TTL = float(os.environ.get("AI_SCAN_TTL", "60"))
+AI_SCAN_TTL = float(os.environ.get("AI_SCAN_TTL", "90"))
 
 AI_NEWS_CACHE = {"at": 0.0, "payload": None}
 AI_NEWS_LOCK = threading.Lock()
@@ -1973,6 +2002,7 @@ def _ai_quick_verdict(sym):
 
 @app.get("/api/ai/scan")
 def api_ai_scan(force: int = Query(default=0)):
+    """فحص الأزواج الـ11 بوتيرة محسوبة حتى لا نستهلك حصة مزود البيانات دفعة واحدة."""
     now = time.time()
     if not force:
         with AI_SCAN_LOCK:
@@ -1985,21 +2015,45 @@ def api_ai_scan(force: int = Query(default=0)):
 
     results = []
     errors = {}
-    try:
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            futures = {pool.submit(_ai_quick_verdict, sym): sym for sym in AI_PAIRS_11}
-            for fut in as_completed(futures):
-                sym = futures[fut]
-                try:
-                    item = fut.result()
-                except Exception as exc:
-                    item = {"symbol": sym, "ok": False, "error": f"{type(exc).__name__}"}
-                if item.get("ok"):
-                    results.append(item)
-                else:
-                    errors[sym] = item.get("error") or "failed"
-    except Exception as exc:
-        return JSONResponse({"ok": False, "error": f"scan failed: {type(exc).__name__}", "signals": []})
+    pace = float(os.environ.get("AI_SCAN_PACE", "1.2"))
+    deadline = now + float(os.environ.get("AI_SCAN_BUDGET", "55"))
+
+    def _run_pair(sym):
+        try:
+            return _ai_quick_verdict(sym)
+        except Exception as exc:
+            return {"symbol": sym, "ok": False, "error": f"{type(exc).__name__}"}
+
+    def _collect(item):
+        if item.get("ok"):
+            results.append(item)
+        else:
+            errors[item.get("symbol")] = item.get("error") or "failed"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = []
+        for idx, sym in enumerate(AI_PAIRS_11):
+            if idx and pace > 0:
+                time.sleep(pace)
+            pending.append(pool.submit(_run_pair, sym))
+        for fut in as_completed(pending):
+            try:
+                _collect(fut.result())
+            except Exception as exc:
+                errors["unknown"] = f"{type(exc).__name__}"
+
+    # محاولة ثانية للأزواج التي فشلت (غالباً ضغط مؤقت على المفاتيح)
+    retry_syms = [s for s in errors.keys() if s in AI_PAIRS_11]
+    if retry_syms and time.time() < deadline:
+        time.sleep(min(12.0, max(0.0, deadline - time.time())))
+        for sym in retry_syms:
+            if time.time() >= deadline:
+                break
+            item = _run_pair(sym)
+            if item.get("ok"):
+                errors.pop(sym, None)
+                results.append(item)
+            time.sleep(pace)
 
     tradeable = [r for r in results if r.get("tradeable")]
     tradeable.sort(key=lambda r: (-(r.get("score") or 0), r.get("symbol")))
