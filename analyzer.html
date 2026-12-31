@@ -493,6 +493,7 @@
     if (ai.levels) bullets.push(ai.levels);
     if (ai.strength) bullets.push(ai.strength);
     (ai.reasons || []).forEach(function (r) { if (r && bullets.indexOf(r) === -1) bullets.push(r); });
+    bullets = bullets.filter(function (b) { return b && b.length > 14; });
     if (!bullets.length) bullets.push(v.refusal || "لا تفاصيل.");
     bullets.slice(0, 6).forEach(function (b) { html += "<li>" + esc(b) + "</li>"; });
     html += "</ul>";
@@ -567,7 +568,7 @@
       ctx.fillText("لا بيانات كافية للرسم", W / 2, H / 2);
       return;
     }
-    var padR = 92, padL = 14, padT = 22, padB = 20;
+    var padR = 168, padL = 14, padT = 22, padB = 20;
     var lows = chart.map(function (c) { return c.l; });
     var highs = chart.map(function (c) { return c.h; });
     var min = Math.min.apply(null, lows), max = Math.max.apply(null, highs);
@@ -605,6 +606,7 @@
     ctx.lineWidth = 2.4; ctx.lineJoin = "round"; ctx.stroke();
 
     // S/R lines
+    var labelYs = [];
     function level(price, color, label) {
       if (price === null || price === undefined) return;
       var py = y(price);
@@ -614,8 +616,13 @@
       ctx.strokeStyle = color; ctx.lineWidth = 1.4;
       ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(W - padR, py); ctx.stroke();
       ctx.restore();
-      ctx.fillStyle = color; ctx.font = "bold 17px monospace"; ctx.textAlign = "left";
-      ctx.fillText(label + " " + price, W - padR + 6, py + 6);
+      var ty = py + 6;
+      labelYs.forEach(function (v) { if (Math.abs(v - ty) < 26) ty = v + 28; });
+      labelYs.push(ty);
+      ctx.fillStyle = color; ctx.font = "bold 15px monospace"; ctx.textAlign = "left";
+      ctx.fillText(label, W - padR + 8, ty);
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillText(String(price), W - padR + 8, ty + 19);
     }
     level(f.nearest_resistance, "#f87171", "مقاومة");
     level(f.nearest_support, "#34d399", "دعم");
