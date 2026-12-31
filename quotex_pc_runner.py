@@ -3,7 +3,7 @@
 Signals only. It never places a trade and never touches your account balance.
 
 Quick start on Windows:
-  1. Double-click quotex_pc_runner.bat  (it installs the two small packages)
+  1. Double-click quotex_pc_runner.bat  (it installs what is needed)
   2. It creates quotex_pc_config.json and opens it for you
   3. Fill in the four values, save, then double-click the .bat again
 

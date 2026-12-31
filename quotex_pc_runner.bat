@@ -1,6 +1,7 @@
 @echo off
 title Quotex signals
 cd /d "%~dp0"
+set PIP_OPTS=--disable-pip-version-check --timeout 120 --retries 10
 
 echo ============================================================
 echo   Quotex signals for the M15 Sniper page
@@ -13,9 +14,25 @@ if errorlevel 1 goto NOPYTHON
 python -c "import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)" >nul 2>&1
 if errorlevel 1 goto OLDPYTHON
 
-python -m pip install --quiet --disable-pip-version-check pyquotex requests
+echo [1/4] Updating pip ...
+python -m pip install --upgrade pip %PIP_OPTS%
 if errorlevel 1 goto PIPFAIL
 
+echo [2/4] Installing requests ...
+python -m pip install requests %PIP_OPTS%
+if errorlevel 1 goto DEPSFAIL
+
+echo [3/4] Installing the Quotex library ...
+python -m pip install "https://github.com/cleitonleonel/pyquotex/archive/refs/heads/master.zip" %PIP_OPTS%
+if errorlevel 1 goto QXFAIL
+
+echo [4/4] Checking the install ...
+python -c "import requests, pyquotex" >nul 2>&1
+if errorlevel 1 goto QXFAIL
+
+echo.
+echo Everything installed. Starting the signal engine.
+echo.
 python quotex_pc_runner.py
 echo.
 echo The runner stopped. Press any key to close.
@@ -42,8 +59,32 @@ pause >nul
 exit /b 1
 
 :PIPFAIL
-echo Could not install the two small packages (pyquotex, requests).
-echo Check the internet connection and run this file again.
+echo.
+echo Could not update pip. Check the internet connection and run this file again.
+echo.
+pause >nul
+exit /b 1
+
+:DEPSFAIL
+echo.
+echo Could not install "requests". The connection to pypi.org may be slow.
+echo Try again in a minute, or run this line yourself in the same folder:
+echo    python -m pip install requests %PIP_OPTS%
+echo.
+pause >nul
+exit /b 1
+
+:QXFAIL
+echo.
+echo Could not install the Quotex library.
+echo.
+echo Try this line yourself in the same folder (copy and paste it):
+echo    python -m pip install "https://github.com/cleitonleonel/pyquotex/archive/refs/heads/master.zip" %PIP_OPTS%
+echo.
+echo If it still fails, download this file in the browser:
+echo    https://github.com/cleitonleonel/pyquotex/archive/refs/heads/master.zip
+echo put it in this folder, and run:
+echo    python -m pip install pyquotex-master.zip
 echo.
 pause >nul
 exit /b 1
