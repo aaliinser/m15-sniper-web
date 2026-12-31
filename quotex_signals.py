@@ -154,7 +154,7 @@ def load_config() -> Dict[str, Any]:
         "strategy": _env("QUOTEX_STRATEGY", "EMA_RSI") or "EMA_RSI",
         "min_score": _env_int("QUOTEX_MIN_SCORE", 4),
         "min_payout": _env_float("QUOTEX_MIN_PAYOUT", 70.0),
-        "max_pairs": _env_int("QUOTEX_MAX_PAIRS", 12),
+        "max_pairs": _env_int("QUOTEX_MAX_PAIRS", 40),
         "assets": assets,
         "timeframe": _env_int("QUOTEX_TIMEFRAME", 60),
         "interval_min": max(60, _env_int("QUOTEX_INTERVAL_MIN", 180)),
@@ -165,6 +165,16 @@ def load_config() -> Dict[str, Any]:
         "data_file": _env("QUOTEX_DATA_FILE", "/tmp/quotex_signals.json"),
         "push_url": _env("QUOTEX_PUSH_URL"),
         "push_token": _env("QUOTEX_PUSH_TOKEN"),
+        # --- prepared, not enabled unless asked for ---
+        # full-list push: send the newest signals on every push so the page
+        # rebuilds itself after a server restart (its store lives in /tmp)
+        "push_full_list": _env_bool("QUOTEX_PUSH_FULL_LIST", False),
+        # sort eligible pairs by payout instead of alphabetically
+        "sort_by_payout": _env_bool("QUOTEX_SORT_BY_PAYOUT", False),
+        # False = skip OTC pairs entirely; unset keeps the desktop bot rule
+        "include_otc": None if not _env("QUOTEX_INCLUDE_OTC") else _env_bool("QUOTEX_INCLUDE_OTC", True),
+        # fixed seconds between cycles instead of a random 180-300
+        "cycle_seconds": _env_int("QUOTEX_CYCLE_SECONDS", 0) or None,
     }
 
 
@@ -920,12 +930,16 @@ class QuotexSignalBot:
             check = asset.lower().replace("-otc", "_otc")
             if check in OTC_PAIRS_TO_EXCLUDE:
                 continue
+            if self.config.get("include_otc") is False and "_otc" in check:
+                continue
             chosen.append(asset)
 
         if not chosen:
-            chosen = [a for a in PAIR_NAMES if not a.lower().endswith("_otc")]
+            chosen = [a for a in PAIR_NAMES if a.lower() not in OTC_PAIRS_TO_EXCLUDE]
 
-        chosen.sort()
+        if self.config.get("sort_by_payout"):
+            chosen.sort(key=lambda a: (-payouts.get(a, 0), a))
+        # no alphabetical sort: the desktop bot keeps the broker's asset order
         return chosen[: self.config["max_pairs"]]
 
     async def fetch_candles(self, asset: str) -> List[Dict[str, Any]]:
@@ -975,17 +989,24 @@ class QuotexSignalBot:
         pairs = await self.pick_pairs()
         self.status["pairs_scanned"] = len(pairs)
 
+        # the desktop bot analysed 5 pairs at a time in a thread pool
+        sem = asyncio.Semaphore(int(self.config.get("analyze_workers") or 5))
+
+        async def _one(asset: str):
+            async with sem:
+                try:
+                    return asset, await self.analyze_pair(asset)
+                except Exception as exc:
+                    LOG.warning("analyze %s failed: %s", asset, exc)
+                    return asset, None
+
+        results = await asyncio.gather(*[_one(a) for a in pairs])
+
         best: Optional[Dict[str, Any]] = None
         best_asset = ""
-        for asset in pairs:
-            try:
-                result = await self.analyze_pair(asset)
-            except Exception as exc:
-                LOG.warning("analyze %s failed: %s", asset, exc)
-                continue
+        for asset, result in results:
             if result and (best is None or result["score"] > best["score"]):
                 best, best_asset = result, asset
-            await asyncio.sleep(0.4)
 
         self.status["cycles"] = int(self.status.get("cycles", 0)) + 1
         self.status["last_cycle_at"] = datetime.now(DISPLAY_TZ).isoformat(timespec="seconds")
@@ -1006,9 +1027,16 @@ class QuotexSignalBot:
         try:
             import requests
 
+            if self.config.get("push_full_list"):
+                batch = list(self.signals)
+                if sig not in batch:
+                    batch.append(sig)
+                payload = {"signals": batch[-20:]}
+            else:
+                payload = {"signals": [sig]}
             resp = requests.post(
                 url,
-                json={"signals": [sig]},
+                json=payload,
                 headers={"X-Quotex-Token": self.config.get("push_token", "")},
                 timeout=20,
             )
@@ -1170,7 +1198,10 @@ class QuotexSignalBot:
                 await self.settle_pending()
             except Exception as exc:
                 LOG.warning("settle failed: %s", exc)
-            delay = random.randint(self.config["interval_min"], self.config["interval_max"])
+            if self.config.get("cycle_seconds"):
+                delay = max(5, int(self.config["cycle_seconds"]))
+            else:
+                delay = random.randint(self.config["interval_min"], self.config["interval_max"])
             self.status["next_cycle_in"] = delay
             for _ in range(delay):
                 if not self.running:
