@@ -685,6 +685,10 @@ class QuotexSignalBot:
             "started_at": None,
         }
         self._signal_seq = 0
+        # Optional callable that returns a login code when the broker asks for
+        # one. The PC runner sets it to an interactive prompt; on the server it
+        # stays None because there is nobody to type into a console.
+        self.otp_provider = None
         self._load_from_disk()
 
     # -- persistence ------------------------------------------------------
@@ -808,13 +812,36 @@ class QuotexSignalBot:
         self.status["state"] = "disconnected"
         return False
 
-    def _on_otp(self, *args: Any, **kwargs: Any) -> None:
-        """Headless: there is no console to type a code into. Surface it."""
+    def _on_otp(self, *args: Any, **kwargs: Any) -> Any:
+        """Hands the login code back to pyquotex.
+
+        With a provider set (the PC runner) the user types the code. Without
+        one (the server) there is no console, so it reports and returns None.
+        """
+        message = ""
+        for arg in args:
+            if isinstance(arg, str):
+                message = arg
+                break
+        if self.otp_provider is not None:
+            try:
+                code = self.otp_provider(message)
+            except Exception as exc:
+                LOG.warning("otp provider failed: %s", exc)
+                code = None
+            if code:
+                with self.lock:
+                    self.status["last_error"] = ""
+                    self.status["otp_used"] = int(self.status.get("otp_used", 0)) + 1
+                return code
+            return None
         LOG.warning("Quotex asked for an email/2FA code; this build cannot answer it.")
         self.status["last_error"] = (
-            "Quotex asked for an email verification code (2FA). Log in once from a "
-            "normal browser for this account so the device is trusted, then restart."
+            "Quotex asked for an email verification code (2FA). Run the runner on a "
+            "PC and type the code when it asks, or log in once from a normal browser "
+            "for this account so the device is trusted."
         )
+        return None
 
     async def _payout_map(self) -> Dict[str, float]:
         try:

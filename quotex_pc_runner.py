@@ -58,6 +58,28 @@ def load_config():
     return config
 
 
+def ask_for_login_code(message=""):
+    """Asks for the code Quotex emails on a new login."""
+    print("")
+    print("=" * 64)
+    print("Quotex sent a login code to the email of the account.")
+    print("Open the inbox, copy the code, and type it below.")
+    print("The code expires quickly, so type it straight away.")
+    if message:
+        print("")
+        print("Quotex says: %s" % str(message)[:160])
+    print("=" * 64)
+    try:
+        code = input("Login code: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        code = ""
+    if code:
+        print("Code received, signing in...")
+    else:
+        print("No code entered.")
+    return code or None
+
+
 def pause(seconds=25):
     try:
         time.sleep(seconds)
@@ -111,6 +133,7 @@ def main():
         engine_config["telegram_chat_id"] = config.get("telegram_chat_id", "-1005898344796")
 
     bot = qs.QuotexSignalBot(engine_config)
+    bot.otp_provider = ask_for_login_code
     started = bot.start()
     print("=" * 64)
     print("Quotex signals running on this PC")
