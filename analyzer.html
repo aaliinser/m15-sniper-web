@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>M15 Sniper | المحلل الذكي</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --bg2: #0c1220;
+    --card: #111a2b;
+    --card2: #162034;
+    --border: #1f2b42;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --gold: #f59e0b;
+    --green: #10b981;
+    --red: #ef4444;
+    --blue: #3b82f6;
+    --purple: #8b5cf6;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
+  body {
+    background: radial-gradient(1200px 600px at 50% -10%, #10203a 0%, var(--bg) 55%);
+    color: var(--text);
+    font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  .app { max-width: 470px; margin: 0 auto; min-height: 100%; padding-bottom: 78px; position: relative; }
+
+  /* ---------- header ---------- */
+  .hdr {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 12px 14px 10px;
+    position: sticky; top: 0; z-index: 20;
+    background: linear-gradient(180deg, rgba(7,11,20,.98) 70%, rgba(7,11,20,.86));
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 7px; font-weight: 800; font-size: 15px; color: var(--gold); }
+  .brand small { color: var(--muted); font-weight: 600; font-size: 11px; }
+  .hdr-right { display: flex; align-items: center; gap: 10px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 3px rgba(148,163,184,.14); }
+  .dot.on { background: var(--green); box-shadow: 0 0 0 3px rgba(16,185,129,.18); }
+  .dot.warn { background: var(--gold); box-shadow: 0 0 0 3px rgba(245,158,11,.18); }
+  .dot.off { background: var(--red); box-shadow: 0 0 0 3px rgba(239,68,68,.18); }
+  .lnk { color: var(--muted); font-size: 11px; text-decoration: none; border: 1px solid var(--border); padding: 3px 9px; border-radius: 20px; }
+  .lnk:hover { color: var(--gold); border-color: var(--gold); }
+
+  /* ---------- views ---------- */
+  .view { display: none; padding: 12px 12px 6px; }
+  .view.active { display: block; animation: fade .18s ease; }
+  @keyframes fade { from { opacity: .4; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .sec-title { font-size: 14px; font-weight: 800; color: var(--text); }
+  .meta { font-size: 11px; color: var(--muted); margin-bottom: 10px; line-height: 1.7; }
+
+  .btn {
+    border: none; border-radius: 10px; padding: 9px 14px; font-weight: 800; font-size: 13px;
+    cursor: pointer; font-family: inherit; transition: .15s; color: #fff; background: var(--card2);
+  }
+  .btn.primary { background: linear-gradient(135deg, #f59e0b, #d97706); color: #1a1204; }
+  .btn.primary:active { transform: scale(.97); }
+  .btn.ghost { background: transparent; border: 1px solid var(--border); color: var(--muted); }
+  .btn.sm { padding: 6px 11px; font-size: 12px; border-radius: 9px; }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+
+  /* ---------- analyst ---------- */
+  .pair-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none; }
+  .pair-chips::-webkit-scrollbar { display: none; }
+  .chip {
+    flex: 0 0 auto; font-family: monospace; font-size: 12px; font-weight: 700;
+    padding: 6px 11px; border-radius: 20px; border: 1px solid var(--border);
+    background: var(--card); color: var(--muted); cursor: pointer;
+  }
+  .chip.active { background: rgba(245,158,11,.14); border-color: var(--gold); color: var(--gold); }
+
+  .ask-row { display: flex; gap: 7px; margin-bottom: 12px; }
+  .ask-row input {
+    flex: 1; background: var(--card); border: 1px solid var(--border); border-radius: 11px;
+    color: var(--text); padding: 10px 12px; font-family: inherit; font-size: 13px; outline: none;
+  }
+  .ask-row input:focus { border-color: var(--gold); }
+
+  .bubble { border-radius: 14px; padding: 9px 13px; font-size: 13px; margin-bottom: 10px; max-width: 88%; }
+  .bubble.user { margin-right: auto; background: rgba(245,158,11,.12); border: 1px solid rgba(245,158,11,.3); color: #fde68a; }
+  .bubble.bot { margin-left: auto; background: var(--card); border: 1px solid var(--border); color: var(--muted); }
+
+  .answer {
+    background: linear-gradient(180deg, var(--card2), var(--card));
+    border: 1px solid var(--border); border-radius: 16px; padding: 14px; margin-bottom: 12px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.35);
+  }
+  .answer.call { border-color: rgba(16,185,129,.45); }
+  .answer.put { border-color: rgba(239,68,68,.45); }
+  .answer.none { border-color: rgba(148,163,184,.35); }
+
+  .ans-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  .ans-dir { font-size: 17px; font-weight: 900; display: flex; align-items: center; gap: 6px; }
+  .ans-dir.call { color: var(--green); }
+  .ans-dir.put { color: var(--red); }
+  .ans-dir.none { color: var(--muted); }
+  .ans-score { font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 20px; padding: 2px 9px; }
+
+  .ans-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; padding: 5px 0; color: var(--muted); border-bottom: 1px dashed rgba(31,43,66,.9); }
+  .ans-row:last-of-type { border-bottom: none; }
+  .ans-row b { color: var(--text); font-size: 13px; }
+  .ans-row b.big { font-size: 15px; color: var(--gold); font-family: monospace; }
+  .ans-row b.up { color: var(--green); }
+  .ans-row b.dn { color: var(--red); }
+
+  .ans-status {
+    margin-top: 10px; border-radius: 11px; padding: 8px 11px; font-size: 12.5px; font-weight: 700;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: rgba(59,130,246,.10); border: 1px solid rgba(59,130,246,.3); color: #93c5fd;
+  }
+  .ans-status.live { background: rgba(16,185,129,.10); border-color: rgba(16,185,129,.35); color: #6ee7b7; }
+  .ans-status.over { background: rgba(239,68,68,.10); border-color: rgba(239,68,68,.35); color: #fca5a5; }
+  .ans-status .cd { font-family: monospace; font-size: 14px; }
+
+  .refuse {
+    margin-top: 10px; border-radius: 11px; padding: 9px 11px; font-size: 12.5px; line-height: 1.7;
+    background: rgba(239,68,68,.09); border: 1px solid rgba(239,68,68,.3); color: #fecaca;
+  }
+
+  .ans-title { font-size: 12.5px; font-weight: 800; color: var(--gold); margin: 14px 0 7px; }
+  .ans-bullets { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .ans-bullets li { font-size: 12.5px; color: #cbd5e1; padding-right: 14px; position: relative; line-height: 1.65; }
+  .ans-bullets li:before { content: "•"; position: absolute; right: 0; color: var(--gold); font-weight: 900; }
+  .ans-simple { margin-top: 9px; font-size: 12.5px; color: #e2e8f0; background: rgba(139,92,246,.10); border: 1px solid rgba(139,92,246,.28); border-radius: 10px; padding: 8px 11px; }
+  .ans-simple b { color: #c4b5fd; }
+
+  .chart-wrap { margin-top: 12px; background: var(--bg2); border: 1px solid var(--border); border-radius: 12px; padding: 8px; }
+  .chart-wrap canvas { width: 100%; height: 132px; display: block; }
+  .chart-cap { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: var(--muted); margin-top: 4px; }
+
+  .checks { margin-top: 12px; }
+  .checks summary { font-size: 12px; color: var(--muted); cursor: pointer; padding: 4px 0; }
+  .chk { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; padding: 4px 0; color: var(--muted); }
+  .chk .v { font-family: monospace; color: #cbd5e1; }
+  .chk.ok .ic { color: var(--green); }
+  .chk.no .ic { color: var(--red); }
+
+  .risk { margin-top: 12px; font-size: 11px; color: #94a3b8; border-top: 1px solid var(--border); padding-top: 9px; line-height: 1.7; }
+
+  /* ---------- signal cards ---------- */
+  .sig-card {
+    background: linear-gradient(180deg, var(--card2), var(--card));
+    border: 1px solid var(--border); border-radius: 15px; padding: 12px; margin-bottom: 10px;
+  }
+  .sig-card.call { border-right: 3px solid var(--green); }
+  .sig-card.put { border-right: 3px solid var(--red); }
+  .sig-card.over { opacity: .55; }
+  .sig-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
+  .sig-pair { font-family: monospace; font-size: 15px; font-weight: 800; color: #fff; }
+  .pill { font-size: 10px; font-weight: 800; padding: 2px 9px; border-radius: 20px; letter-spacing: .3px; }
+  .pill.wait { background: rgba(245,158,11,.15); color: var(--gold); }
+  .pill.live { background: rgba(16,185,129,.15); color: var(--green); }
+  .pill.done { background: rgba(148,163,184,.15); color: var(--muted); }
+  .sig-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; text-align: center; }
+  .sig-cols small { display: block; font-size: 10px; color: var(--muted); margin-bottom: 1px; }
+  .sig-cols b { font-size: 13.5px; font-family: monospace; color: var(--text); }
+  .sig-cols b.up { color: var(--green); }
+  .sig-cols b.dn { color: var(--red); }
+  .bar { height: 5px; border-radius: 4px; background: rgba(148,163,184,.16); margin-top: 10px; overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--gold), #fbbf24); transition: width .4s linear; }
+  .sig-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 5px; font-size: 10.5px; color: var(--muted); font-family: monospace; }
+
+  .rej { margin-top: 14px; }
+  .rej summary { font-size: 12px; color: var(--muted); cursor: pointer; padding: 6px 0; }
+  .rej-item { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; padding: 6px 0; border-bottom: 1px dashed rgba(31,43,66,.8); color: var(--muted); }
+  .rej-item b { color: #cbd5e1; font-family: monospace; }
+
+  .empty { text-align: center; color: var(--muted); font-size: 12.5px; padding: 22px 8px; }
+
+  /* ---------- news ---------- */
+  .news-brief {
+    background: rgba(139,92,246,.10); border: 1px solid rgba(139,92,246,.3); border-radius: 12px;
+    padding: 10px 12px; font-size: 12.5px; color: #ddd6fe; margin-bottom: 12px; line-height: 1.75;
+  }
+  .news-item { display: block; text-decoration: none; color: inherit; padding: 10px 0; border-bottom: 1px solid rgba(31,43,66,.85); }
+  .news-item:last-child { border-bottom: none; }
+  .news-h { font-size: 12.5px; color: #e2e8f0; line-height: 1.55; }
+  .news-m { font-size: 10.5px; color: var(--muted); margin-top: 3px; display: flex; gap: 8px; }
+
+  /* ---------- account ---------- */
+  .acc-card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 13px; margin-bottom: 10px; }
+  .acc-card h4 { font-size: 12.5px; color: var(--gold); margin-bottom: 8px; }
+  .acc-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; padding: 4px 0; color: var(--muted); }
+  .acc-row b { color: var(--text); font-family: monospace; font-size: 12px; }
+  .acc-links { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 6px; }
+  .acc-links a { text-decoration: none; color: var(--gold); font-size: 12px; border: 1px solid rgba(245,158,11,.35); border-radius: 20px; padding: 5px 12px; }
+
+  /* ---------- bottom tabs ---------- */
+  .tabbar {
+    position: fixed; bottom: 0; left: 0; right: 0; z-index: 30;
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    background: rgba(9,14,24,.97); backdrop-filter: blur(10px);
+    border-top: 1px solid var(--border);
+    max-width: 470px; margin: 0 auto;
+    padding: 6px 4px 8px;
+  }
+  .tb {
+    background: transparent; border: none; color: var(--muted); font-family: inherit;
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    font-size: 10.5px; font-weight: 700; cursor: pointer; padding: 5px 2px; border-radius: 10px;
+  }
+  .tb .ico { font-size: 17px; line-height: 1; }
+  .tb.active { color: var(--gold); }
+  .tb.active .ico { filter: drop-shadow(0 0 8px rgba(245,158,11,.5)); }
+
+  .spin { display: inline-block; width: 13px; height: 13px; border: 2px solid rgba(255,255,255,.25); border-top-color: #fff; border-radius: 50%; animation: sp .7s linear infinite; vertical-align: -2px; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header class="hdr">
+    <div class="brand">🎯 M15 SNIPER <small>· المحلل الذكي</small></div>
+    <div class="hdr-right">
+      <span class="dot" id="hdrDot"></span>
+      <a class="lnk" href="/">الصفحة الرئيسية</a>
+    </div>
+  </header>
+
+  <!-- ============ SIGNALS ============ -->
+  <main id="view-signals" class="view active">
+    <div class="sec-head">
+      <div class="sec-title">⚡ الصفقات الجاهزة</div>
+      <button type="button" class="btn primary sm" id="scanBtn">فحص السوق</button>
+    </div>
+    <div class="meta" id="scanMeta">اضغط "فحص السوق" ليفحص المحرك الأزواج الحقيقية الـ 11 ويطلع لك الصفقات الجاهزة فقط.</div>
+    <div id="signalList"><div class="empty">لا صفقات جاهزة معروضة بعد.</div></div>
+    <details class="rej" id="rejBox" style="display:none">
+      <summary id="rejSummary">أزواج مرفوضة (لا تداول)</summary>
+      <div id="rejList"></div>
+    </details>
+  </main>
+
+  <!-- ============ ANALYST ============ -->
+  <main id="view-analyst" class="view">
+    <div class="pair-chips" id="pairChips"></div>
+    <div class="ask-row">
+      <input id="pairSearch" type="text" placeholder="اكتب اسم الزوج… مثال: EUR/USD" autocomplete="off" />
+      <button type="button" class="btn primary" id="analyzeBtn">حلّل</button>
+    </div>
+
+    <div class="bubble user" id="askBubble" style="display:none"></div>
+    <div class="bubble bot" id="analystEmpty">اختر زوجاً من القائمة واضغط "حلّل" — المحرك يقرأ الشموع الحقيقية ويعطيك اتجاه ووقت دخول ومدة، أو يقولك "لا تداول" إذا الزوج خطر.</div>
+    <div id="answerWrap"></div>
+  </main>
+
+  <!-- ============ NEWS ============ -->
+  <main id="view-news" class="view">
+    <div class="sec-head">
+      <div class="sec-title">📰 أخبار السوق</div>
+      <button type="button" class="btn ghost sm" id="newsBtn">تحديث</button>
+    </div>
+    <div class="meta" id="newsMeta">—</div>
+    <div id="newsBrief"></div>
+    <div id="newsList"><div class="empty">جارٍ تحميل الأخبار…</div></div>
+  </main>
+
+  <!-- ============ ACCOUNT ============ -->
+  <main id="view-account" class="view">
+    <div class="acc-card">
+      <h4>حالة المحرك</h4>
+      <div class="acc-row"><span>الأزواج المدعومة</span><b id="accPairs">11</b></div>
+      <div class="acc-row"><span>مزود البيانات</span><b>Twelve Data</b></div>
+      <div class="acc-row"><span>محرك القرار</span><b>قواعد حتمية + نموذج لغوي</b></div>
+      <div class="acc-row"><span>النموذج اللغوي</span><b id="accModel">—</b></div>
+      <div class="acc-row"><span>Gemini</span><b id="accGemini">—</b></div>
+      <div class="acc-row"><span>Groq</span><b id="accGroq">—</b></div>
+      <div class="acc-row"><span>آخر تحديث</span><b id="accTime">—</b></div>
+    </div>
+    <div class="acc-card">
+      <h4>روابط</h4>
+      <div class="acc-links">
+        <a href="/">الصفحة الرئيسية</a>
+        <a href="/api/ai/health" target="_blank" rel="noopener">فحص الحالة</a>
+        <a href="/api/ai/pairs" target="_blank" rel="noopener">قائمة الأزواج</a>
+      </div>
+    </div>
+    <div class="acc-card">
+      <h4>تنبيه</h4>
+      <div style="font-size:11.5px;color:#94a3b8;line-height:1.8">
+        التحليل الفني لا يضمن الربح، وقد تكون الإشارة خاطئة. هذه أداة مساعدة للقرار وليست توصية استثمارية.
+        ادخل دائماً بمبلغ صغير والتزم بإدارة رأس المال.
+      </div>
+    </div>
+  </main>
+
+  <nav class="tabbar">
+    <button type="button" class="tb active" data-view="signals"><span class="ico">⚡</span>الإشارات</button>
+    <button type="button" class="tb" data-view="analyst"><span class="ico">📈</span>المحلل</button>
+    <button type="button" class="tb" data-view="news"><span class="ico">📰</span>الأخبار</button>
+    <button type="button" class="tb" data-view="account"><span class="ico">👤</span>الحساب</button>
+  </nav>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var PAIRS = ["EUR/USD", "GBP/USD", "USD/JPY", "USD/CHF", "AUD/USD", "USD/CAD",
+               "NZD/USD", "EUR/GBP", "EUR/JPY", "GBP/JPY", "AUD/JPY"];
+  var state = { pair: "EUR/USD", answer: null, scan: null, lastScanTs: 0 };
+
+  function $(id) { return document.getElementById(id); }
+  function now() { return Date.now() / 1000; }
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function mmss(sec) {
+    sec = Math.max(0, Math.round(sec));
+    var m = Math.floor(sec / 60), s = sec % 60;
+    return pad(m) + ":" + pad(s);
+  }
+  function fmtPrice(v, d) {
+    if (v === null || v === undefined || isNaN(v)) return "—";
+    d = (d === null || d === undefined) ? 5 : d;
+    return Number(v).toFixed(d);
+  }
+  function esc(s) {
+    return String(s === null || s === undefined ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  function hhmmLocal(ts) {
+    if (!ts) return "—";
+    var d = new Date(ts * 1000);
+    return pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+
+  /* ---------------- tabs ---------------- */
+  var tabs = document.querySelectorAll(".tb");
+  Array.prototype.forEach.call(tabs, function (btn) {
+    btn.addEventListener("click", function () {
+      Array.prototype.forEach.call(tabs, function (b) { b.classList.remove("active"); });
+      Array.prototype.forEach.call(document.querySelectorAll(".view"), function (v) { v.classList.remove("active"); });
+      btn.classList.add("active");
+      var v = $("view-" + btn.dataset.view);
+      if (v) v.classList.add("active");
+      if (btn.dataset.view === "news" && !state.newsLoaded) loadNews(false);
+      if (btn.dataset.view === "account") loadHealth();
+    });
+  });
+
+  /* ---------------- pair chips ---------------- */
+  var chipsBox = $("pairChips");
+  PAIRS.forEach(function (p) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip" + (p === state.pair ? " active" : "");
+    b.textContent = p;
+    b.addEventListener("click", function () {
+      state.pair = p;
+      Array.prototype.forEach.call(chipsBox.children, function (c) { c.classList.remove("active"); });
+      b.classList.add("active");
+      $("pairSearch").value = "";
+      analyze(false);
+    });
+    chipsBox.appendChild(b);
+  });
+
+  function setChipActive(p) {
+    Array.prototype.forEach.call(chipsBox.children, function (c) {
+      c.classList.toggle("active", c.textContent === p);
+    });
+  }
+
+  $("pairSearch").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { trySearchPair(); }
+  });
+  function trySearchPair() {
+    var raw = ($("pairSearch").value || "").toUpperCase().replace(/\s+/g, "").replace("-", "/").replace("_", "/");
+    if (!raw) return;
+    if (raw.indexOf("/") === -1 && raw.length === 6) raw = raw.slice(0, 3) + "/" + raw.slice(3);
+    if (PAIRS.indexOf(raw) === -1) {
+      $("answerWrap").innerHTML = '<div class="bubble bot" style="border-color:rgba(239,68,68,.35);color:#fca5a5">' +
+        "هذا الزوج غير مشمول. المتاح: " + esc(PAIRS.join(" · ")) + "</div>";
+      return;
+    }
+    state.pair = raw;
+    setChipActive(raw);
+    $("pairSearch").value = "";
+    analyze(false);
+  }
+
+  /* ---------------- analyze ---------------- */
+  var analyzeBtn = $("analyzeBtn");
+  analyzeBtn.addEventListener("click", function () {
+    if (($("pairSearch").value || "").trim()) { trySearchPair(); return; }
+    analyze(false);
+  });
+
+  function analyze(force) {
+    var pair = state.pair;
+    $("askBubble").style.display = "block";
+    $("askBubble").textContent = "حلّل " + pair + " وأعطني الصفقة.";
+    $("analystEmpty").style.display = "none";
+    $("answerWrap").innerHTML = '<div class="bubble bot"><span class="spin"></span> المحرك يقرأ الشموع…</div>';
+    analyzeBtn.disabled = true;
+
+    fetch("/api/ai/analyze?symbol=" + encodeURIComponent(pair) + (force ? "&force=1" : ""), { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        analyzeBtn.disabled = false;
+        if (!data || data.ok === false) {
+          $("answerWrap").innerHTML = '<div class="bubble bot" style="border-color:rgba(239,68,68,.35);color:#fca5a5">' +
+            esc((data && data.error) || "تعذر التحليل الآن.") + "</div>";
+          return;
+        }
+        state.answer = data;
+        renderAnswer(data);
+      })
+      .catch(function (err) {
+        analyzeBtn.disabled = false;
+        $("answerWrap").innerHTML = '<div class="bubble bot" style="border-color:rgba(239,68,68,.35);color:#fca5a5">خطأ في الاتصال: ' + esc(err.message) + "</div>";
+      });
+  }
+
+  function plainLine(f) {
+    var buyers = Number(f.buyers_pct || 50);
+    var trend = f.trend_1m_label || "عرضي";
+    var room = (f.room_up_pips !== null && f.room_up_pips !== undefined) ? f.room_up_pips : null;
+    var txt = "الزوج " + trend + " على فريم الدقيقة، والمشترون " + Math.round(buyers) + "% مقابل بائعين " + Math.round(100 - buyers) + "%.";
+    if (room !== null) txt += " أمامه " + room + " نقطة قبل المقاومة.";
+    return txt;
+  }
+
+  function renderAnswer(data) {
+    var v = data.verdict || {};
+    var f = data.facts || {};
+    var ai = data.ai || {};
+    var cls = v.action === "CALL" ? "call" : (v.action === "PUT" ? "put" : "none");
+    var dirTxt = v.action === "CALL" ? "↑ صعود (CALL)" : (v.action === "PUT" ? "↓ هبوط (PUT)" : "⏸ لا تداول");
+    var html = "";
+
+    html += '<div class="answer ' + cls + '" id="answerCard">';
+    html += '<div class="ans-head"><div class="ans-dir ' + cls + '">' + dirTxt + "</div>" +
+            '<div class="ans-score">' + esc(data.symbol) + (v.tradeable ? " · ثقة " + (v.score || 0) + "%" : " · لا صفقة") + "</div></div>";
+
+    if (v.tradeable) {
+      html += '<div class="ans-row"><span>المدة</span><b>' + v.duration_minutes + " دقيقة</b></div>";
+      html += '<div class="ans-row"><span>الدخول والانتهاء</span><b class="big">' +
+              esc(hhmmLocal(v.entry_ts)) + " ← " + esc(hhmmLocal(v.expires_ts)) + "</b></div>";
+      html += '<div class="ans-row"><span>آخر سعر</span><b class="up">' + fmtPrice(data.price, data.decimals) + "</b></div>";
+      html += '<div class="ans-row"><span>القوة</span><b>' + esc(v.strength || "—") + "</b></div>";
+      html += '<div class="ans-status" id="ansStatus"><span id="ansStatusTxt">—</span><span class="cd" id="ansStatusCd">--:--</span></div>';
+      html += '<button type="button" class="btn ghost sm" id="newAnalysisBtn" style="display:none;margin-top:8px;width:100%">🔄 تحليل جديد</button>';
+    } else {
+      html += '<div class="ans-row"><span>آخر سعر</span><b>' + fmtPrice(data.price, data.decimals) + "</b></div>";
+      html += '<div class="ans-row"><span>السبب</span><b>' + esc(v.refusal || "الشروط غير مكتملة") + "</b></div>";
+      html += '<div class="refuse">🚫 ' + esc(v.refusal || "الشروط الفنية للدخول غير مكتملة، والأفضل الانتظار.") + "</div>";
+    }
+
+    html += '<div class="ans-title">ماذا حدث في الشارت؟</div><ul class="ans-bullets">';
+    var bullets = [];
+    if (ai.summary) bullets.push(ai.summary);
+    if (ai.trend) bullets.push(ai.trend);
+    if (ai.levels) bullets.push(ai.levels);
+    if (ai.strength) bullets.push(ai.strength);
+    (ai.reasons || []).forEach(function (r) { if (r && bullets.indexOf(r) === -1) bullets.push(r); });
+    if (!bullets.length) bullets.push(v.refusal || "لا تفاصيل.");
+    bullets.slice(0, 6).forEach(function (b) { html += "<li>" + esc(b) + "</li>"; });
+    html += "</ul>";
+
+    html += '<div class="ans-simple"><b>بساطة:</b> ' + esc(plainLine(f)) + "</div>";
+
+    html += '<div class="chart-wrap"><canvas id="ansChart" width="820" height="264"></canvas>' +
+            '<div class="chart-cap"><span>فريم الدقيقة · آخر 60 شمعة</span><span>' +
+            (f.nearest_support !== null && f.nearest_support !== undefined ? "دعم " + f.nearest_support : "") +
+            (f.nearest_resistance !== null && f.nearest_resistance !== undefined ? " · مقاومة " + f.nearest_resistance : "") +
+            "</span></div></div>";
+
+    var checks = data.checks || [];
+    if (checks.length) {
+      html += '<details class="checks"><summary>شروط المحرك (' + checks.filter(function (c) { return c.ok; }).length + "/" + checks.length + " محققة)</summary>";
+      checks.forEach(function (c) {
+        html += '<div class="chk ' + (c.ok ? "ok" : "no") + '"><span><span class="ic">' + (c.ok ? "✓" : "✕") + "</span> " +
+                esc(c.name) + '</span><span class="v">' + esc(c.value) + "</span></div>";
+      });
+      html += "</details>";
+    }
+
+    html += '<div class="risk">' + esc(ai.risk || "التحليل الفني لا يضمن الربح — ادخل بمبلغ صغير.") + "</div>";
+    html += "</div>";
+
+    (data.notes || []).forEach(function (n) {
+      html += '<div class="bubble bot" style="font-size:11.5px">' + esc(n) + "</div>";
+    });
+
+    $("answerWrap").innerHTML = html;
+    drawChart(f, data);
+
+    var nb = $("newAnalysisBtn");
+    if (nb) nb.addEventListener("click", function () { analyze(true); });
+    tickAnswer();
+  }
+
+  function tickAnswer() {
+    var data = state.answer;
+    if (!data || !data.verdict || !data.verdict.tradeable) return;
+    var st = $("ansStatus"), tx = $("ansStatusTxt"), cd = $("ansStatusCd"), nb = $("newAnalysisBtn");
+    if (!st || !tx || !cd) return;
+    var t = now(), entry = data.verdict.entry_ts, exp = data.verdict.expires_ts;
+    st.classList.remove("live", "over");
+    if (t < entry) {
+      tx.textContent = "⏳ الدخول عند " + hhmmLocal(entry) + " — يبدأ بعد";
+      cd.textContent = mmss(entry - t);
+      if (nb) nb.style.display = "none";
+    } else if (t <= exp) {
+      st.classList.add("live");
+      tx.textContent = "🔥 الصفقة نشطة — تنتهي " + hhmmLocal(exp);
+      cd.textContent = mmss(exp - t);
+      if (nb) nb.style.display = "none";
+    } else {
+      st.classList.add("over");
+      tx.textContent = "⏱ انتهى وقت الدخول — يحتاج تحليلاً جديداً";
+      cd.textContent = "00:00";
+      if (nb) nb.style.display = "block";
+    }
+  }
+
+  /* ---------------- chart ---------------- */
+  function drawChart(f, data) {
+    var cv = $("ansChart");
+    if (!cv || !cv.getContext) return;
+    var chart = data.chart || [];
+    var ctx = cv.getContext("2d");
+    var W = cv.width, H = cv.height;
+    ctx.clearRect(0, 0, W, H);
+    if (chart.length < 2) {
+      ctx.fillStyle = "#64748b"; ctx.font = "22px sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("لا بيانات كافية للرسم", W / 2, H / 2);
+      return;
+    }
+    var padR = 92, padL = 14, padT = 22, padB = 20;
+    var lows = chart.map(function (c) { return c.l; });
+    var highs = chart.map(function (c) { return c.h; });
+    var min = Math.min.apply(null, lows), max = Math.max.apply(null, highs);
+    var extra = [f.nearest_support, f.nearest_resistance].filter(function (x) { return x !== null && x !== undefined; });
+    extra.forEach(function (x) { min = Math.min(min, x); max = Math.max(max, x); });
+    var pad = (max - min) * 0.12 || 0.0005;
+    min -= pad; max += pad;
+    var iw = W - padL - padR, ih = H - padT - padB;
+    function x(i) { return padL + (i / (chart.length - 1)) * iw; }
+    function y(p) { return padT + (1 - (p - min) / (max - min)) * ih; }
+
+    // grid
+    ctx.strokeStyle = "rgba(148,163,184,.10)"; ctx.lineWidth = 1;
+    for (var g = 1; g <= 3; g++) {
+      var yy = padT + (ih / 4) * g;
+      ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(W - padR, yy); ctx.stroke();
+    }
+
+    // area
+    var grad = ctx.createLinearGradient(0, padT, 0, H - padB);
+    var up = chart[chart.length - 1].c >= chart[0].c;
+    grad.addColorStop(0, up ? "rgba(16,185,129,.30)" : "rgba(239,68,68,.30)");
+    grad.addColorStop(1, "rgba(16,185,129,0)");
+    ctx.beginPath();
+    ctx.moveTo(x(0), y(chart[0].c));
+    for (var i = 1; i < chart.length; i++) ctx.lineTo(x(i), y(chart[i].c));
+    ctx.lineTo(x(chart.length - 1), H - padB); ctx.lineTo(x(0), H - padB); ctx.closePath();
+    ctx.fillStyle = grad; ctx.fill();
+
+    // line
+    ctx.beginPath();
+    ctx.moveTo(x(0), y(chart[0].c));
+    for (var j = 1; j < chart.length; j++) ctx.lineTo(x(j), y(chart[j].c));
+    ctx.strokeStyle = up ? "#10b981" : "#ef4444";
+    ctx.lineWidth = 2.4; ctx.lineJoin = "round"; ctx.stroke();
+
+    // S/R lines
+    function level(price, color, label) {
+      if (price === null || price === undefined) return;
+      var py = y(price);
+      if (py < padT - 4 || py > H - padB + 4) return;
+      ctx.save();
+      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = color; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(W - padR, py); ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = color; ctx.font = "bold 17px monospace"; ctx.textAlign = "left";
+      ctx.fillText(label + " " + price, W - padR + 6, py + 6);
+    }
+    level(f.nearest_resistance, "#f87171", "مقاومة");
+    level(f.nearest_support, "#34d399", "دعم");
+
+    // last point
+    var lx = x(chart.length - 1), ly = y(chart[chart.length - 1].c);
+    ctx.beginPath(); ctx.arc(lx, ly, 5, 0, Math.PI * 2);
+    ctx.fillStyle = up ? "#10b981" : "#ef4444"; ctx.fill();
+    ctx.beginPath(); ctx.arc(lx, ly, 9, 0, Math.PI * 2);
+    ctx.strokeStyle = up ? "rgba(16,185,129,.45)" : "rgba(239,68,68,.45)"; ctx.lineWidth = 2; ctx.stroke();
+
+    // annotation tag
+    var tag = null;
+    if (f.breakout_up) tag = "كسر لأعلى";
+    else if (f.breakout_dn) tag = "كسر لأسفل";
+    else if (f.cross_up) tag = "تقاطع صاعد";
+    else if (f.cross_dn) tag = "تقاطع هابط";
+    if (tag) {
+      ctx.font = "bold 18px sans-serif";
+      var tw = ctx.measureText(tag).width + 22;
+      var bx = Math.max(padL, lx - tw / 2), by = Math.max(4, ly - 46);
+      ctx.fillStyle = "rgba(245,158,11,.16)";
+      ctx.strokeStyle = "rgba(245,158,11,.6)"; ctx.lineWidth = 1.4;
+      if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(bx, by, tw, 30, 8); ctx.fill(); ctx.stroke(); }
+      else { ctx.fillRect(bx, by, tw, 30); ctx.strokeRect(bx, by, tw, 30); }
+      ctx.fillStyle = "#fbbf24"; ctx.textAlign = "center";
+      ctx.fillText(tag, bx + tw / 2, by + 21);
+    }
+  }
+
+  /* ---------------- scan ---------------- */
+  var scanBtn = $("scanBtn");
+  scanBtn.addEventListener("click", function () { loadScan(true); });
+
+  function loadScan(force) {
+    scanBtn.disabled = true;
+    scanBtn.innerHTML = '<span class="spin"></span> يفحص';
+    fetch("/api/ai/scan" + (force ? "?force=1" : ""), { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        scanBtn.disabled = false;
+        scanBtn.textContent = "فحص السوق";
+        if (!data || data.ok === false) {
+          $("scanMeta").textContent = "تعذر الفحص: " + ((data && data.error) || "خطأ");
+          return;
+        }
+        state.scan = data;
+        state.lastScanTs = now();
+        renderScan(data);
+      })
+      .catch(function (e) {
+        scanBtn.disabled = false; scanBtn.textContent = "فحص السوق";
+        $("scanMeta").textContent = "خطأ في الاتصال: " + e.message;
+      });
+  }
+
+  function renderScan(data) {
+    var sigs = data.signals || [];
+    var rej = data.rejected || [];
+    var errs = Object.keys(data.errors || {}).length;
+    $("scanMeta").textContent = "فُحص " + (data.scanned || 0) + " من " + (data.total || 11) + " زوجاً · " +
+      sigs.length + " صفقة جاهزة" + (errs ? " · " + errs + " زوج تعذر جلب بياناته" : "") +
+      " · " + (data.generated_at || "").replace("T", " ");
+
+    var box = $("signalList");
+    if (!sigs.length) {
+      box.innerHTML = '<div class="empty">لا توجد صفقة مطابقة للشروط الآن — وهذا طبيعي. المحرك يرفض الدخول في السوق العرضي.</div>';
+    } else {
+      var html = "";
+      sigs.forEach(function (s) {
+        html += '<div class="sig-card ' + (s.action === "CALL" ? "call" : "put") + '" data-entry="' + s.entry_ts + '" data-exp="' + s.expires_ts + '">' +
+          '<div class="sig-top"><span class="sig-pair">' + esc(s.symbol) + '</span><span class="pill wait">لم تبدأ</span></div>' +
+          '<div class="sig-cols">' +
+            "<div><small>الدخول</small><b>" + esc(s.entry_local || hhmmLocal(s.entry_ts)) + "</b></div>" +
+            "<div><small>المدة</small><b>" + s.duration_minutes + " د</b></div>" +
+            '<div><small>الاتجاه</small><b class="' + (s.action === "CALL" ? "up" : "dn") + '">' +
+              (s.action === "CALL" ? "↑ CALL" : "↓ PUT") + "</b></div>" +
+          "</div>" +
+          '<div class="bar"><i style="width:0%"></i></div>' +
+          '<div class="sig-foot"><span>' + esc(s.strength || "") + " · " + (s.score || 0) + "%</span><span class="cd">--:--</span></div>" +
+        "</div>";
+      });
+      box.innerHTML = html;
+    }
+
+    if (rej.length) {
+      $("rejBox").style.display = "block";
+      $("rejSummary").textContent = "أزواج مرفوضة (لا تداول) — " + rej.length;
+      var rh = "";
+      rej.forEach(function (r) {
+        rh += '<div class="rej-item"><b>' + esc(r.symbol) + "</b><span>" + esc(r.refusal || "الشروط غير مكتملة") + "</span></div>";
+      });
+      $("rejList").innerHTML = rh;
+    } else {
+      $("rejBox").style.display = "none";
+    }
+    tickScan();
+  }
+
+  function tickScan() {
+    var cards = document.querySelectorAll("#signalList .sig-card");
+    Array.prototype.forEach.call(cards, function (c) {
+      var entry = Number(c.dataset.entry), exp = Number(c.dataset.exp);
+      var t = now();
+      var pill = c.querySelector(".pill");
+      var bar = c.querySelector(".bar i");
+      var cd = c.querySelector(".cd");
+      var start = entry - 60;
+      var pct = Math.max(0, Math.min(100, ((t - start) / Math.max(1, exp - start)) * 100));
+      if (bar) bar.style.width = pct + "%";
+      if (t < entry) {
+        pill.className = "pill wait"; pill.textContent = "لم تبدأ";
+        if (cd) cd.textContent = mmss(entry - t);
+        c.classList.remove("over");
+      } else if (t <= exp) {
+        pill.className = "pill live"; pill.textContent = "نشطة";
+        if (cd) cd.textContent = mmss(exp - t);
+        c.classList.remove("over");
+      } else {
+        pill.className = "pill done"; pill.textContent = "انتهت";
+        if (cd) cd.textContent = "00:00";
+        c.classList.add("over");
+      }
+    });
+  }
+
+  /* ---------------- news ---------------- */
+  function loadNews(force) {
+    state.newsLoaded = true;
+    $("newsList").innerHTML = '<div class="empty"><span class="spin"></span> جارٍ تحميل الأخبار…</div>';
+    fetch("/api/ai/news" + (force ? "?force=1" : ""), { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data || data.ok === false) {
+          $("newsList").innerHTML = '<div class="empty">تعذر تحميل الأخبار.</div>';
+          return;
+        }
+        $("newsMeta").textContent = (data.count || 0) + " خبر · مصدر: " + (data.source || "Finnhub") +
+          " · " + String(data.generated_at || "").replace("T", " ");
+        $("newsBrief").innerHTML = data.brief ? '<div class="news-brief">' + esc(data.brief) + "</div>" : "";
+        var items = data.items || [];
+        if (!items.length) { $("newsList").innerHTML = '<div class="empty">لا أخبار الآن.</div>'; return; }
+        var html = "";
+        items.forEach(function (n) {
+          var inner = '<div class="news-h">' + esc(n.headline) + "</div>" +
+                      '<div class="news-m"><span>' + esc(n.source || "") + "</span><span>" + esc(n.time_local || "") + "</span></div>";
+          html += n.url
+            ? '<a class="news-item" href="' + esc(n.url) + '" target="_blank" rel="noopener">' + inner + "</a>"
+            : '<div class="news-item">' + inner + "</div>";
+        });
+        $("newsList").innerHTML = html;
+      })
+      .catch(function () { $("newsList").innerHTML = '<div class="empty">تعذر تحميل الأخبار.</div>'; });
+  }
+  $("newsBtn").addEventListener("click", function () { loadNews(true); });
+
+  /* ---------------- health ---------------- */
+  function loadHealth() {
+    fetch("/api/ai/health", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d || !d.ok) return;
+        $("accPairs").textContent = d.pairs;
+        $("accGemini").textContent = d.gemini_configured ? "مفعّل" : "غير مهيأ";
+        $("accGroq").textContent = d.groq_configured ? "مفعّل" : "غير مهيأ";
+        var m = d.last_llm || {};
+        $("accModel").textContent = m.model || "لم يُستخدم بعد";
+        $("accTime").textContent = new Date().toTimeString().slice(0, 8);
+        var dot = $("hdrDot");
+        dot.className = "dot " + ((d.gemini_configured || d.groq_configured) ? "on" : "warn");
+      })
+      .catch(function () { $("hdrDot").className = "dot off"; });
+  }
+
+  /* ---------------- boot ---------------- */
+  setInterval(tickAnswer, 1000);
+  setInterval(tickScan, 1000);
+  loadHealth();
+  setTimeout(function () { if (!state.answer) analyze(false); }, 400);
+})();
+</script>
+</body>
+</html>

@@ -1,4 +1,5 @@
 import os
+import json
 import math
 import time
 import datetime
@@ -1135,6 +1136,998 @@ except Exception as _quotex_exc:  # pragma: no cover
     @app.api_route("/quotex/scan", methods=["GET", "POST"])
     def quotex_signals_scan_unavailable():
         return JSONResponse({"ok": False, "queued": False})
+
+
+
+# ==========================================
+# 9. AI Pair Analyst — الوكيل الذكي
+#    تحليل أي زوج عند الطلب: ترند + دعوم/مقاومات + قوة مشترين/بائعين
+#    + قرار حتمي (اتجاه / وقت دخول / مدة) أو رفض "لا تداول".
+#    القرار من محرك قواعد حتمي فوق نفس المؤشرات والاستراتيجيات أعلاه،
+#    والنموذج اللغوي يكتب الشرح العربي فقط ولا يملك تغيير الأرقام.
+# ==========================================
+AI_PAIRS_11 = [
+    "EUR/USD", "GBP/USD", "USD/JPY", "USD/CHF", "AUD/USD", "USD/CAD",
+    "NZD/USD", "EUR/GBP", "EUR/JPY", "GBP/JPY", "AUD/JPY",
+]
+
+AI_CACHE_TTL = float(os.environ.get("AI_CACHE_TTL", "15"))
+AI_LLM_TIMEOUT = float(os.environ.get("AI_LLM_TIMEOUT", "22"))
+AI_ENTRY_LEAD_SECONDS = 12
+AI_CACHE = {}
+AI_CACHE_LOCK = threading.Lock()
+AI_LLM_LAST = {"model": None, "at": 0.0, "error": None}
+
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
+
+_env_gemini_models = [m.strip() for m in os.environ.get("GEMINI_MODEL", "").split(",") if m.strip()]
+_env_groq_models = [m.strip() for m in os.environ.get("GROQ_MODEL", "").split(",") if m.strip()]
+GEMINI_MODEL_CANDIDATES = _env_gemini_models or [
+    "gemini-flash-latest", "gemini-2.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash-lite",
+]
+GROQ_MODEL_CANDIDATES = _env_groq_models or [
+    "openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b",
+]
+
+AI_DIRECTION_LABELS = {"CALL": "صعود (CALL)", "PUT": "هبوط (PUT)", "NONE": "لا تداول"}
+
+
+def ai_pip_size(sym):
+    return 0.01 if str(sym).upper().endswith("JPY") else 0.0001
+
+
+def _ai_round(val, digits):
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(f):
+        return None
+    return round(f, digits)
+
+
+def _ai_int(val, default=0):
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(f):
+        return default
+    return int(round(f))
+
+
+def _ai_trend(fast_now, slow_now, slow_prev, close_now, slow_span):
+    """اتجاه مبسّط من تقاطع المتوسطين + ميل المتوسط البطيء + موقع السعر."""
+    if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in (fast_now, slow_now, slow_prev)):
+        return "flat"
+    slope = slow_now - slow_prev
+    if fast_now > slow_now and slope >= 0:
+        return "up"
+    if fast_now < slow_now and slope <= 0:
+        return "down"
+    if fast_now > slow_now:
+        return "up" if close_now > slow_now else "flat"
+    if fast_now < slow_now:
+        return "down" if close_now < slow_now else "flat"
+    return "flat"
+
+
+AI_TREND_LABELS = {"up": "صاعد", "down": "هابط", "flat": "عرضي"}
+
+
+def build_ai_facts(sym):
+    """يجمع كل الأرقام التي يبنى عليها القرار. يعيد (facts, err)."""
+    df1, err1, _ = fetch_candles(sym, "1M", outputsize=260, allow_stale=False)
+    if err1 or df1 is None:
+        return None, err1 or "تعذر جلب شموع الدقيقة."
+    df5, err5, _ = fetch_candles(sym, "5M", outputsize=260, allow_stale=False)
+    if err5 or df5 is None:
+        return None, err5 or "تعذر جلب شموع الخمس دقائق."
+
+    closed1, live_price = filter_closed_candles(df1, "1M")
+    closed5, _ = filter_closed_candles(df5, "5M")
+    if len(closed1) < 60 or len(closed5) < 60:
+        return None, "بيانات الشموع غير كافية للتحليل الآن."
+
+    ind1 = calculate_indicators(closed1)
+    ind5 = calculate_indicators(closed5)
+
+    decimals = get_price_decimals(sym)
+    pip = ai_pip_size(sym)
+    price = safe_float(live_price, 0.0)
+    if price <= 0:
+        price = safe_float(ind1["close"].iloc[-1], 0.0)
+
+    last1 = ind1.iloc[-1]
+    prev1 = ind1.iloc[-2]
+    last5 = ind5.iloc[-1]
+    prev5 = ind5.iloc[-2]
+
+    closes1 = ind1["close"].astype(float)
+    closes5 = ind5["close"].astype(float)
+
+    sma5_1 = closes1.rolling(5, min_periods=5).mean()
+    sma20_1 = closes1.rolling(20, min_periods=20).mean()
+    sma5_5 = closes5.rolling(5, min_periods=5).mean()
+    sma20_5 = closes5.rolling(20, min_periods=20).mean()
+
+    # تقاطع خلال آخر 3 شموع
+    cross_up = cross_dn = False
+    for k in range(1, 4):
+        try:
+            f_now, s_now = sma5_1.iloc[-k], sma20_1.iloc[-k]
+            f_prev, s_prev = sma5_1.iloc[-k - 1], sma20_1.iloc[-k - 1]
+        except IndexError:
+            break
+        if any(pd.isna(v) for v in (f_now, s_now, f_prev, s_prev)):
+            continue
+        if f_prev <= s_prev and f_now > s_now:
+            cross_up = True
+        if f_prev >= s_prev and f_now < s_now:
+            cross_dn = True
+
+    trend_1m = _ai_trend(float(sma5_1.iloc[-1]), float(sma20_1.iloc[-1]), float(sma20_1.iloc[-6]),
+                         price, float(sma20_1.iloc[-1]))
+    trend_5m = _ai_trend(float(sma5_5.iloc[-1]), float(sma20_5.iloc[-1]), float(sma20_5.iloc[-6]),
+                         price, float(sma20_5.iloc[-1]))
+
+    atr1 = safe_float(last1.get("atr"), 0.0)
+    atr5 = safe_float(last5.get("atr"), 0.0)
+    atr_pips = atr1 / pip if pip else 0.0
+    atr_pips_5 = atr5 / pip if pip else 0.0
+
+    # قوة المشترين/البائعين على آخر 30 شمعة دقيقة
+    tail = ind1.tail(30)
+    t_open = tail["open"].astype(float)
+    t_close = tail["close"].astype(float)
+    t_high = tail["high"].astype(float)
+    t_low = tail["low"].astype(float)
+    up_body = float((t_close - t_open).clip(lower=0.0).sum())
+    dn_body = float((t_open - t_close).clip(lower=0.0).sum())
+    body_total = up_body + dn_body
+    buyers_pct = (100.0 * up_body / body_total) if body_total > 0 else 50.0
+    up_count = int((t_close > t_open).sum())
+    dn_count = int((t_close < t_open).sum())
+    t_range = (t_high - t_low).replace(0.0, np.nan)
+    close_pos = float(((t_close - t_low) / t_range).mean())
+    if not math.isfinite(close_pos):
+        close_pos = 0.5
+
+    # كفاءة الحركة (Kaufman efficiency ratio) وانعكاسات آخر 20 شمعة
+    seg = closes1.tail(21).to_numpy(dtype=float)
+    net_move = abs(seg[-1] - seg[0]) if len(seg) > 1 else 0.0
+    path = float(np.abs(np.diff(seg)).sum()) if len(seg) > 1 else 0.0
+    efficiency = (net_move / path) if path > 0 else 0.0
+    seg_dirs = np.sign(np.diff(seg)) if len(seg) > 1 else np.array([])
+    flips = int((np.diff(seg_dirs) != 0).sum()) if len(seg_dirs) > 1 else 0
+
+    # اختراق الشمعة السابقة
+    last_high = safe_float(prev1.get("high"), 0.0)
+    last_low = safe_float(prev1.get("low"), 0.0)
+    last_close = safe_float(last1.get("close"), price)
+    breakout_up = last_close > last_high
+    breakout_dn = last_close < last_low
+    candle_range = max(safe_float(last1.get("high"), 0.0) - safe_float(last1.get("low"), 0.0), 1e-9)
+    momentum = abs(safe_float(last1.get("close"), 0.0) - safe_float(last1.get("open"), 0.0)) / candle_range
+
+    # دعوم ومقاومات من محرك المنصة نفسه على 5 دقائق
+    try:
+        resistances, supports, fib = detect_sr_and_fib(ind5, sym, "4", "5M")
+    except Exception:
+        resistances, supports, fib = [], [], {}
+    res_above = [r for r in resistances if safe_float(r.get("price"), 0.0) > price]
+    sup_below = [s for s in supports if safe_float(s.get("price"), 0.0) < price]
+    nearest_res = min(res_above, key=lambda r: safe_float(r.get("price"), 0.0)) if res_above else None
+    nearest_sup = max(sup_below, key=lambda s: safe_float(s.get("price"), 0.0)) if sup_below else None
+    room_up_pips = ((safe_float(nearest_res.get("price"), price) - price) / pip) if nearest_res else None
+    room_dn_pips = ((price - safe_float(nearest_sup.get("price"), price)) / pip) if nearest_sup else None
+
+    last_open_ts = safe_float(last1.get("open_ts"), 0.0)
+    candle_age = int(max(0.0, time.time() - (last_open_ts + 60.0))) if last_open_ts else 9999
+
+    # آخر 3 شموع مغلقة (شكل الشموع)
+    last3 = []
+    for _, row in ind1.tail(3).iterrows():
+        last3.append({
+            "o": _ai_round(row.get("open"), decimals),
+            "h": _ai_round(row.get("high"), decimals),
+            "l": _ai_round(row.get("low"), decimals),
+            "c": _ai_round(row.get("close"), decimals),
+        })
+
+    hours_ok, gaza_time_str, hours_reason = check_trading_hours()
+
+    chart = []
+    for _, row in ind1.tail(60).iterrows():
+        chart.append({
+            "t": int(safe_float(row.get("open_ts"), 0.0)),
+            "o": _ai_round(row.get("open"), decimals),
+            "h": _ai_round(row.get("high"), decimals),
+            "l": _ai_round(row.get("low"), decimals),
+            "c": _ai_round(row.get("close"), decimals),
+        })
+
+    facts = {
+        "symbol": sym,
+        "price": _ai_round(price, decimals),
+        "decimals": decimals,
+        "pip": pip,
+        "atr_pips": _ai_round(atr_pips, 2),
+        "atr_pips_5m": _ai_round(atr_pips_5, 2),
+        "efficiency": _ai_round(efficiency, 3),
+        "flips": flips,
+        "buyers_pct": _ai_round(buyers_pct, 1),
+        "sellers_pct": _ai_round(100.0 - buyers_pct, 1),
+        "up_candles": up_count,
+        "down_candles": dn_count,
+        "close_position": _ai_round(close_pos, 3),
+        "momentum": _ai_round(momentum, 3),
+        "breakout_up": bool(breakout_up),
+        "breakout_dn": bool(breakout_dn),
+        "cross_up": bool(cross_up),
+        "cross_dn": bool(cross_dn),
+        "trend_1m": trend_1m,
+        "trend_5m": trend_5m,
+        "trend_1m_label": AI_TREND_LABELS.get(trend_1m, "عرضي"),
+        "trend_5m_label": AI_TREND_LABELS.get(trend_5m, "عرضي"),
+        "rsi_1m": _ai_round(last1.get("rsi"), 1),
+        "rsi_5m": _ai_round(last5.get("rsi"), 1),
+        "adx_1m": _ai_round(last1.get("adx"), 1),
+        "adx_5m": _ai_round(last5.get("adx"), 1),
+        "bb_upper": _ai_round(last1.get("bb_upper"), decimals),
+        "bb_mid": _ai_round(last1.get("bb_mid"), decimals),
+        "bb_lower": _ai_round(last1.get("bb_lower"), decimals),
+        "zscore": _ai_round(last1.get("zscore20"), 2),
+        "stoch_k": _ai_round(last1.get("stoch_k"), 1),
+        "ema200_1m": _ai_round(last1.get("ema200"), decimals),
+        "sma5_1m": _ai_round(sma5_1.iloc[-1], decimals),
+        "sma20_1m": _ai_round(sma20_1.iloc[-1], decimals),
+        "sma5_5m": _ai_round(sma5_5.iloc[-1], decimals),
+        "sma20_5m": _ai_round(sma20_5.iloc[-1], decimals),
+        "nearest_resistance": _ai_round(nearest_res.get("price"), decimals) if nearest_res else None,
+        "nearest_support": _ai_round(nearest_sup.get("price"), decimals) if nearest_sup else None,
+        "room_up_pips": _ai_round(room_up_pips, 1),
+        "room_dn_pips": _ai_round(room_dn_pips, 1),
+        "resistance_touches": int(nearest_res.get("touches", 0)) if nearest_res else 0,
+        "support_touches": int(nearest_sup.get("touches", 0)) if nearest_sup else 0,
+        "last_candles": last3,
+        "candle_age_sec": candle_age,
+        "trading_hours_active": bool(hours_ok),
+        "gaza_time": gaza_time_str,
+        "hours_reason": hours_reason,
+        "chart": chart,
+    }
+    return facts, None
+
+
+def ai_decide(facts):
+    """محرك القرار الحتمي. يعيد dict فيه القرار ووقت الدخول والمدة أو سبب الرفض."""
+    checks = []
+
+    def add(name, ok, value, fail_note=""):
+        checks.append({"name": name, "ok": bool(ok), "value": value, "note": fail_note})
+        return bool(ok)
+
+    atr_p = safe_float(facts.get("atr_pips"), 0.0)
+    efficiency = safe_float(facts.get("efficiency"), 0.0)
+    adx5 = safe_float(facts.get("adx_5m"), 0.0)
+    buyers = safe_float(facts.get("buyers_pct"), 50.0)
+    rsi1 = safe_float(facts.get("rsi_1m"), 50.0)
+    age = int(facts.get("candle_age_sec") or 0)
+    trend1 = facts.get("trend_1m")
+    trend5 = facts.get("trend_5m")
+    room_up = facts.get("room_up_pips")
+    room_dn = facts.get("room_dn_pips")
+
+    alive = add("التقلب كافٍ للحركة", atr_p >= 0.55, f"ATR الدقيقة {atr_p:.1f} نقطة",
+                "السوق شبه ميت — الحركة أقل من الحد الأدنى للدخول.")
+    trendish = add("السوق ليس عرضياً", (efficiency >= 0.28) or (adx5 >= 20.0),
+                   f"كفاءة الحركة {efficiency * 100:.0f}% · ADX {adx5:.0f}",
+                   "الزوج متذبذب بلا اتجاه واضح — هذا النوع من السوق يأكل الصفقات.")
+    fresh = add("البيانات حديثة", age <= 150, f"عمر آخر شمعة {age} ثانية",
+                "بيانات الشموع متأخرة — لا نعطي قراراً على سعر قديم.")
+
+    call_core = (trend1 == "up") and (trend5 != "down") and (safe_float(facts.get("sma5_1m"), 0) > safe_float(facts.get("sma20_1m"), 0))
+    put_core = (trend1 == "down") and (trend5 != "up") and (safe_float(facts.get("sma5_1m"), 0) < safe_float(facts.get("sma20_1m"), 0))
+    add("اتجاه متوافق بين الفريمين",
+        call_core or put_core,
+        f"دقيقة: {facts.get('trend_1m_label')} · 5 دقائق: {facts.get('trend_5m_label')}",
+        "لا يوجد اتجاه واضح متوافق بين فريم الدقيقة وفريم الخمس دقائق.")
+
+    trigger_up = bool(facts.get("breakout_up")) or bool(facts.get("cross_up"))
+    trigger_dn = bool(facts.get("breakout_dn")) or bool(facts.get("cross_dn"))
+    add("شرط الدخول محقق (كسر أو تقاطع)", trigger_up or trigger_dn,
+        "كسر" if (facts.get("breakout_up") or facts.get("breakout_dn")) else ("تقاطع" if (facts.get("cross_up") or facts.get("cross_dn")) else "لا شيء"),
+        "لم يتحقق شرط الكسر أو التقاطع بعد — الدخول الآن بلا سبب فني.")
+
+    rsi_call_ok = 40.0 <= rsi1 <= 78.0
+    rsi_put_ok = 22.0 <= rsi1 <= 60.0
+    add("RSI ليس في منطقة انعكاس", rsi_call_ok or rsi_put_ok, f"RSI {rsi1:.0f}",
+        "RSI في منطقة تشبع — احتمال انعكاس سريع ضد الصفقة.")
+
+    strength_call_ok = buyers >= 52.0
+    strength_put_ok = buyers <= 48.0
+    add("قوة المشترين/البائعين مع الاتجاه", strength_call_ok or strength_put_ok,
+        f"مشترون {buyers:.0f}% · بائعون {100 - buyers:.0f}%",
+        "قوة الشموع ضد الاتجاه المطلوب — لا نأخذ صفقة ضد الدفع الحالي.")
+
+    min_room = max(0.6 * atr_p, 0.8)
+    room_call_ok = (room_up is None) or (safe_float(room_up, 0.0) >= min_room)
+    room_put_ok = (room_dn is None) or (safe_float(room_dn, 0.0) >= min_room)
+    if trend1 == "up":
+        room_ok = room_call_ok
+    elif trend1 == "down":
+        room_ok = room_put_ok
+    else:
+        room_ok = room_call_ok and room_put_ok
+    add("مساحة كافية قبل الدعم/المقاومة", room_ok,
+        f"أعلى {safe_float(room_up, 0):.1f} نقطة · أسفل {safe_float(room_dn, 0):.1f} نقطة",
+        "المقاومة أو الدعم قريب جداً — لا مساحة للحركة خلال مدة الصفقة.")
+
+    call_ok = alive and trendish and fresh and call_core and trigger_up and rsi_call_ok and strength_call_ok and room_call_ok
+    put_ok = alive and trendish and fresh and put_core and trigger_dn and rsi_put_ok and strength_put_ok and room_put_ok
+
+    base_score = 62.0
+    base_score += min(10.0, safe_float(facts.get("momentum"), 0.0) * 14.0)
+    if trend1 == trend5:
+        base_score += 8.0
+    if facts.get("breakout_up") or facts.get("breakout_dn"):
+        base_score += 6.0
+    if efficiency > 0.45:
+        base_score += 5.0
+    base_score += min(6.0, atr_p)
+
+    now = time.time()
+    entry_ts = (int(now) // 60 + 1) * 60
+    if entry_ts - now < AI_ENTRY_LEAD_SECONDS:
+        entry_ts += 60
+
+    if not (call_ok or put_ok):
+        failed = [c for c in checks if not c["ok"]]
+        reason = failed[0]["note"] if failed else "الشروط الفنية للدخول غير مكتملة."
+        return {
+            "action": "NONE",
+            "tradeable": False,
+            "score": _ai_int(min(95.0, base_score), 0),
+            "strength": "—",
+            "refusal": reason,
+            "failed_checks": [c["name"] for c in failed],
+            "entry_ts": None,
+            "duration_minutes": None,
+            "expires_ts": None,
+            "checks": checks,
+        }
+
+    action = "CALL" if (call_ok and not put_ok) else ("PUT" if (put_ok and not call_ok) else ("CALL" if trend1 == "up" else "PUT"))
+    score = min(95.0, base_score)
+    if action == "CALL" and rsi1 > 60:
+        score -= 3.0
+    if action == "PUT" and rsi1 < 40:
+        score -= 3.0
+    score = max(55.0, score)
+
+    if score >= 80 and atr_p >= 1.0:
+        duration = 3
+    elif score >= 70:
+        duration = 2
+    else:
+        duration = 1
+
+    if score >= 85:
+        strength = "قوية جداً"
+    elif score >= 76:
+        strength = "قوية"
+    elif score >= 68:
+        strength = "متوسطة"
+    else:
+        strength = "ضعيفة"
+
+    return {
+        "action": action,
+        "tradeable": True,
+        "score": _ai_int(score, 0),
+        "strength": strength,
+        "refusal": None,
+        "failed_checks": [],
+        "entry_ts": int(entry_ts),
+        "duration_minutes": int(duration),
+        "expires_ts": int(entry_ts + duration * 60),
+        "checks": checks,
+    }
+
+
+def ai_local_label(ts):
+    try:
+        return datetime.datetime.fromtimestamp(int(ts), DISPLAY_TZ).strftime("%H:%M")
+    except Exception:
+        return "--:--"
+
+
+def ai_rule_narrative(facts, verdict):
+    """شرح عربي جاهز يعمل بدون أي نموذج لغوي (شبكة أمان)."""
+    sym = facts.get("symbol")
+    price = facts.get("price")
+    decimals = int(facts.get("decimals") or 5)
+    buyers = safe_float(facts.get("buyers_pct"), 50.0)
+    rsi1 = safe_float(facts.get("rsi_1m"), 50.0)
+    atr_p = safe_float(facts.get("atr_pips"), 0.0)
+    sup = facts.get("nearest_support")
+    res = facts.get("nearest_resistance")
+    room_up = facts.get("room_up_pips")
+    room_dn = facts.get("room_dn_pips")
+
+    trend_txt = (
+        f"اتجاه الدقيقة {facts.get('trend_1m_label')} واتجاه الخمس دقائق {facts.get('trend_5m_label')}، "
+        f"والسعر {price} مع EMA200 عند {facts.get('ema200_1m')}."
+    )
+    levels_txt = (
+        f"أقرب دعم {sup if sup is not None else 'غير محدد'} ({safe_float(room_dn, 0):.1f} نقطة أسفل السعر) "
+        f"وأقرب مقاومة {res if res is not None else 'غير محدد'} ({safe_float(room_up, 0):.1f} نقطة أعلى السعر)."
+    )
+    strength_txt = (
+        f"قوة الشموع على آخر 30 دقيقة: مشترون {buyers:.0f}% مقابل بائعين {100 - buyers:.0f}%، "
+        f"وشموع صاعدة {facts.get('up_candles')} مقابل هابطة {facts.get('down_candles')}، "
+        f"وRSI عند {rsi1:.0f} مع تقلب {atr_p:.1f} نقطة في الدقيقة."
+    )
+
+    reasons = []
+    if verdict.get("tradeable"):
+        reasons.append(f"اتجاه {facts.get('trend_1m_label')} على الدقيقة متوافق مع فريم الخمس دقائق.")
+        if facts.get("breakout_up") or facts.get("breakout_dn"):
+            reasons.append("الشمعة الأخيرة كسرت حد الشمعة السابقة، وهذا شرط الدخول المعتمد.")
+        if facts.get("cross_up") or facts.get("cross_dn"):
+            reasons.append("تقاطع المتوسطين القصير والطويل حدث خلال آخر ثلاث شموع.")
+        reasons.append(f"كفاءة الحركة {safe_float(facts.get('efficiency'), 0) * 100:.0f}% أي أن الحركة اتجاهية لا عشوائية.")
+    else:
+        reasons.append(verdict.get("refusal") or "الشروط الفنية غير مكتملة.")
+        for name in (verdict.get("failed_checks") or [])[:2]:
+            reasons.append(f"عائق: {name}.")
+
+    return {
+        "summary": (f"{sym} عند {price}: " + ("القرار " + AI_DIRECTION_LABELS.get(verdict.get("action"), "لا تداول") + "."
+                                             if verdict.get("tradeable")
+                                             else "لا توجد صفقة الآن.")),
+        "trend": trend_txt,
+        "levels": levels_txt,
+        "strength": strength_txt,
+        "reasons": reasons[:5],
+        "risk": "الأرقام محسوبة من شموع حقيقية، لكن التحليل الفني لا يضمن الربح — التزم بإدارة رأس المال.",
+    }
+
+
+def _ai_clean_text(value, limit=420):
+    if not isinstance(value, str):
+        return ""
+    text = " ".join(value.split())
+    return text[:limit]
+
+
+def _ai_parse_llm_json(raw):
+    if not raw:
+        return None
+    text = raw.strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        if text.lower().startswith("json"):
+            text = text[4:]
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        return None
+    try:
+        data = json.loads(text[start:end + 1])
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    out = {
+        "summary": _ai_clean_text(data.get("summary")),
+        "trend": _ai_clean_text(data.get("trend")),
+        "levels": _ai_clean_text(data.get("levels")),
+        "strength": _ai_clean_text(data.get("strength")),
+        "risk": _ai_clean_text(data.get("risk")),
+        "brief": _ai_clean_text(data.get("brief")),
+        "reasons": [],
+    }
+    reasons = data.get("reasons")
+    if isinstance(reasons, list):
+        for item in reasons[:5]:
+            cleaned = _ai_clean_text(item, 200)
+            if cleaned:
+                out["reasons"].append(cleaned)
+    if not any(out[k] for k in ("summary", "trend", "levels", "strength", "risk", "brief")):
+        return None
+    return out
+
+
+def _ai_llm_prompt(facts, verdict):
+    compact = {
+        "الزوج": facts.get("symbol"),
+        "السعر الحالي": facts.get("price"),
+        "اتجاه فريم الدقيقة": facts.get("trend_1m_label"),
+        "اتجاه فريم 5 دقائق": facts.get("trend_5m_label"),
+        "EMA200 (دقيقة)": facts.get("ema200_1m"),
+        "SMA5/SMA20 (دقيقة)": [facts.get("sma5_1m"), facts.get("sma20_1m")],
+        "RSI(14) دقيقة": facts.get("rsi_1m"),
+        "RSI(14) 5 دقائق": facts.get("rsi_5m"),
+        "ADX 5 دقائق": facts.get("adx_5m"),
+        "ATR(14) بالدقيقة بالنقاط": facts.get("atr_pips"),
+        "كفاءة الحركة": facts.get("efficiency"),
+        "انعكاسات آخر 20 شمعة": facts.get("flips"),
+        "قوة المشترين %": facts.get("buyers_pct"),
+        "قوة البائعين %": facts.get("sellers_pct"),
+        "شموع صاعدة/هابطة آخر 30 دقيقة": [facts.get("up_candles"), facts.get("down_candles")],
+        "أقرب دعم": facts.get("nearest_support"),
+        "أقرب مقاومة": facts.get("nearest_resistance"),
+        "مسافة الدعم بالنقاط": facts.get("room_dn_pips"),
+        "مسافة المقاومة بالنقاط": facts.get("room_up_pips"),
+        "اختراق": ("كسر لأعلى" if facts.get("breakout_up") else ("كسر لأسفل" if facts.get("breakout_dn") else "لا يوجد")),
+        "تقاطع المتوسطين": ("صاعد" if facts.get("cross_up") else ("هابط" if facts.get("cross_dn") else "لا يوجد")),
+        "آخر 3 شموع": facts.get("last_candles"),
+    }
+    decision = {
+        "القرار": AI_DIRECTION_LABELS.get(verdict.get("action"), "لا تداول"),
+        "قوة الإشارة": verdict.get("strength"),
+        "درجة الثقة": verdict.get("score"),
+        "وقت الدخول بتوقيت غزة": ai_local_label(verdict["entry_ts"]) if verdict.get("entry_ts") else None,
+        "مدة الصفقة بالدقائق": verdict.get("duration_minutes"),
+        "سبب الرفض": verdict.get("refusal"),
+    }
+    system = (
+        "أنت محلل فني محترف داخل منصة تداول. تكتب بالعربية الفصحى المبسطة، بأسلوب واثق ومباشر "
+        "مثل محلل بشري يشرح للمتداول. مهمتك شرح أرقام جاهزة، لا اختراعها ولا تغييرها."
+    )
+    user = (
+        "قراءة محرك التحليل لزوج " + str(facts.get("symbol")) + ":\n"
+        + json.dumps(compact, ensure_ascii=False)
+        + "\n\nقرار المحرك (محسوم ولا تغيّره):\n"
+        + json.dumps(decision, ensure_ascii=False)
+        + "\n\nاكتب التحليل بالعربية. القيود الصارمة:"
+        "\n- استخدم فقط الأرقام المذكورة أعلاه. لا تذكر أي رقم غير موجود."
+        "\n- لا تغيّر الاتجاه ولا وقت الدخول ولا المدة، فهي محسومة من المحرك."
+        "\n- لا تعد بأرباح ولا تضمن نتائج، واذكر المخاطرة بجملة واحدة."
+        "\n- خاطب المتداول مباشرة بصيغة المخاطب."
+        "\nأعد JSON فقط بهذا الشكل:"
+        '{"summary": "...", "trend": "...", "levels": "...", "strength": "...", '
+        '"reasons": ["...", "...", "..."], "risk": "..."}'
+        "\nكل حقل جملة أو جملتان قصيرتان، وreasons من 3 إلى 4 نقاط."
+    )
+    return system, user
+
+
+def _ai_call_gemini(system, user):
+    if not GEMINI_API_KEY:
+        return None, "gemini_key_missing"
+    last_err = "gemini_failed"
+    for model in GEMINI_MODEL_CANDIDATES:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        body = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [{"text": user}]}],
+            "generationConfig": {
+                "temperature": 0.35,
+                "maxOutputTokens": 1200,
+                "responseMimeType": "application/json",
+            },
+        }
+        try:
+            resp = get_http_session().post(
+                url,
+                headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"},
+                json=body,
+                timeout=min(AI_LLM_TIMEOUT, 12.0),
+            )
+            if resp.status_code != 200:
+                last_err = f"gemini_http_{resp.status_code}"
+                continue
+            data = resp.json()
+            candidates = data.get("candidates") or []
+            if not candidates:
+                last_err = "gemini_empty"
+                continue
+            parts = ((candidates[0].get("content") or {}).get("parts") or [])
+            raw = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+            parsed = _ai_parse_llm_json(raw)
+            if parsed:
+                return parsed, f"gemini:{model}"
+            last_err = "gemini_bad_json"
+        except Exception as exc:
+            last_err = f"gemini_exc:{type(exc).__name__}"
+    return None, last_err
+
+
+def _ai_call_groq(system, user):
+    if not GROQ_API_KEY:
+        return None, "groq_key_missing"
+    last_err = "groq_failed"
+    for model in GROQ_MODEL_CANDIDATES:
+        body = {
+            "model": model,
+            "temperature": 0.35,
+            "max_tokens": 1200,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+        }
+        try:
+            resp = get_http_session().post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"},
+                json=body,
+                timeout=AI_LLM_TIMEOUT,
+            )
+            if resp.status_code != 200:
+                last_err = f"groq_http_{resp.status_code}"
+                continue
+            data = resp.json()
+            choices = data.get("choices") or []
+            if not choices:
+                last_err = "groq_empty"
+                continue
+            raw = ((choices[0].get("message") or {}).get("content")) or ""
+            parsed = _ai_parse_llm_json(raw)
+            if parsed:
+                return parsed, f"groq:{model}"
+            last_err = "groq_bad_json"
+        except Exception as exc:
+            last_err = f"groq_exc:{type(exc).__name__}"
+    return None, last_err
+
+
+def ai_llm_narrative(facts, verdict):
+    """Groq أولاً (سريع جداً)، وGemini كخط احتياطي. عند فشل الاثنين يعيد None."""
+    system, user = _ai_llm_prompt(facts, verdict)
+    errors = []
+    rule = ai_rule_narrative(facts, verdict)
+
+    def _merge(parsed):
+        for key in ("summary", "trend", "levels", "strength", "risk"):
+            if not parsed.get(key):
+                parsed[key] = rule.get(key, "")
+        if not parsed.get("reasons"):
+            parsed["reasons"] = rule.get("reasons", [])
+        return parsed
+
+    parsed, meta = _ai_call_groq(system, user)
+    if parsed:
+        AI_LLM_LAST.update({"model": meta, "at": time.time(), "error": None})
+        return _merge(parsed), meta, errors
+    errors.append(str(meta))
+    parsed, meta = _ai_call_gemini(system, user)
+    if parsed:
+        AI_LLM_LAST.update({"model": meta, "at": time.time(), "error": None})
+        return _merge(parsed), meta, errors
+    errors.append(str(meta))
+    AI_LLM_LAST.update({"model": None, "at": time.time(), "error": ",".join(errors)})
+    return None, None, errors
+
+
+@app.get("/api/ai/analyze")
+@app.get("/ai/analyze")
+def api_ai_analyze(
+    symbol: str = Query(default="EUR/USD"),
+    force: int = Query(default=0),
+):
+    raw = str(symbol or "").strip().upper().replace("-", "/").replace("_", "/")
+    if "OTC" in raw:
+        return JSONResponse({
+            "ok": False,
+            "error": "أزواج OTC غير مدعومة في هذا القسم — المتاح الآن الأزواج الحقيقية فقط.",
+            "code": "otc_unsupported",
+        })
+    sym = normalize_symbol(raw)
+    if sym not in AI_PAIRS_11:
+        return JSONResponse({
+            "ok": False,
+            "error": "هذا الزوج غير مشمول. الأزواج المتاحة: " + " · ".join(AI_PAIRS_11),
+            "code": "unsupported_symbol",
+            "pairs": AI_PAIRS_11,
+        })
+
+    cache_key = sym
+    now = time.time()
+    if not force:
+        with AI_CACHE_LOCK:
+            hit = AI_CACHE.get(cache_key)
+        if hit and (now - hit["at"]) < AI_CACHE_TTL:
+            payload = dict(hit["payload"])
+            payload["cached"] = True
+            return JSONResponse(payload)
+
+    facts, err = build_ai_facts(sym)
+    if err or not facts:
+        return JSONResponse({"ok": False, "error": err or "تعذر التحليل الآن.", "symbol": sym, "code": "data_error"})
+
+    verdict = ai_decide(facts)
+
+    entry_local = ai_local_label(verdict["entry_ts"]) if verdict.get("entry_ts") else None
+    expires_local = ai_local_label(verdict["expires_ts"]) if verdict.get("expires_ts") else None
+
+    ai_text, model_used, llm_errors = ai_llm_narrative(facts, verdict)
+    fallback_used = False
+    if not ai_text:
+        ai_text = ai_rule_narrative(facts, verdict)
+        fallback_used = True
+
+    notes = []
+    if not facts.get("trading_hours_active"):
+        notes.append("خارج ساعات البوت المعتمدة (10:00 – 22:00 بتوقيت غزة). التحليل يعمل، لكن البوت لا ينشر إشارات في هذه الساعات.")
+    if verdict.get("tradeable"):
+        notes.append("وقت الدخول هو بداية الشمعة القادمة على فريم الدقيقة، وليست إشارة دخول فوري.")
+    notes.append("التحليل الفني لا يضمن الربح. هذه أداة مساعدة للقرار وليست توصية استثمارية.")
+
+    payload = {
+        "ok": True,
+        "symbol": sym,
+        "generated_at": datetime.datetime.now(DISPLAY_TZ).isoformat(timespec="seconds"),
+        "generated_ts": int(now),
+        "price": facts.get("price"),
+        "decimals": facts.get("decimals"),
+        "verdict": {
+            "action": verdict.get("action"),
+            "label": AI_DIRECTION_LABELS.get(verdict.get("action"), "لا تداول"),
+            "tradeable": bool(verdict.get("tradeable")),
+            "score": verdict.get("score"),
+            "strength": verdict.get("strength"),
+            "entry_ts": verdict.get("entry_ts"),
+            "entry_local": entry_local,
+            "duration_minutes": verdict.get("duration_minutes"),
+            "expires_ts": verdict.get("expires_ts"),
+            "expires_local": expires_local,
+            "refusal": verdict.get("refusal"),
+        },
+        "checks": verdict.get("checks") or [],
+        "chart": facts.get("chart") or [],
+        "facts": facts,
+        "ai": {
+            "summary": ai_text.get("summary", ""),
+            "trend": ai_text.get("trend", ""),
+            "levels": ai_text.get("levels", ""),
+            "strength": ai_text.get("strength", ""),
+            "reasons": ai_text.get("reasons", []),
+            "risk": ai_text.get("risk", ""),
+            "model": model_used,
+            "fallback": fallback_used,
+            "errors": llm_errors if fallback_used else [],
+        },
+        "notes": notes,
+        "cached": False,
+    }
+
+    with AI_CACHE_LOCK:
+        AI_CACHE[cache_key] = {"at": now, "payload": payload}
+        if len(AI_CACHE) > 40:
+            for stale_key in list(AI_CACHE.keys())[:-20]:
+                AI_CACHE.pop(stale_key, None)
+
+    return JSONResponse(payload)
+
+
+@app.get("/api/ai/pairs")
+def api_ai_pairs():
+    return JSONResponse({"ok": True, "pairs": AI_PAIRS_11, "count": len(AI_PAIRS_11)})
+
+
+@app.get("/api/ai/health")
+def api_ai_health():
+    return JSONResponse({
+        "ok": True,
+        "pairs": len(AI_PAIRS_11),
+        "gemini_configured": bool(GEMINI_API_KEY),
+        "groq_configured": bool(GROQ_API_KEY),
+        "last_llm": AI_LLM_LAST,
+        "cache_ttl": AI_CACHE_TTL,
+        "twelve_data_keys": len(TWELVE_DATA_KEYS),
+    })
+
+
+
+# ==========================================
+# 10. Analyzer app page: ready-trade scan + news feed
+# ==========================================
+AI_SCAN_CACHE = {"at": 0.0, "payload": None}
+AI_SCAN_LOCK = threading.Lock()
+AI_SCAN_TTL = float(os.environ.get("AI_SCAN_TTL", "60"))
+
+AI_NEWS_CACHE = {"at": 0.0, "payload": None}
+AI_NEWS_LOCK = threading.Lock()
+AI_NEWS_TTL = float(os.environ.get("AI_NEWS_TTL", "300"))
+
+
+@app.get("/analyzer")
+def analyzer_page():
+    path = os.path.join(BASE_DIR, "analyzer.html")
+    if not os.path.exists(path):
+        return JSONResponse({"ok": False, "error": "analyzer page not deployed"}, status_code=404)
+    return FileResponse(path)
+
+
+def _ai_quick_verdict(sym):
+    facts, err = build_ai_facts(sym)
+    if err or not facts:
+        return {"symbol": sym, "ok": False, "error": err or "data_error"}
+    verdict = ai_decide(facts)
+    return {
+        "symbol": sym,
+        "ok": True,
+        "price": facts.get("price"),
+        "action": verdict.get("action"),
+        "tradeable": bool(verdict.get("tradeable")),
+        "score": verdict.get("score"),
+        "strength": verdict.get("strength"),
+        "entry_ts": verdict.get("entry_ts"),
+        "entry_local": ai_local_label(verdict["entry_ts"]) if verdict.get("entry_ts") else None,
+        "duration_minutes": verdict.get("duration_minutes"),
+        "expires_ts": verdict.get("expires_ts"),
+        "expires_local": ai_local_label(verdict["expires_ts"]) if verdict.get("expires_ts") else None,
+        "refusal": verdict.get("refusal"),
+        "trend_1m": facts.get("trend_1m_label"),
+        "trend_5m": facts.get("trend_5m_label"),
+        "buyers_pct": facts.get("buyers_pct"),
+        "rsi": facts.get("rsi_1m"),
+    }
+
+
+@app.get("/api/ai/scan")
+def api_ai_scan(force: int = Query(default=0)):
+    now = time.time()
+    if not force:
+        with AI_SCAN_LOCK:
+            cached = AI_SCAN_CACHE.get("payload")
+            cached_at = AI_SCAN_CACHE.get("at", 0.0)
+        if cached and (now - cached_at) < AI_SCAN_TTL:
+            payload = dict(cached)
+            payload["cached"] = True
+            return JSONResponse(payload)
+
+    results = []
+    errors = {}
+    try:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            futures = {pool.submit(_ai_quick_verdict, sym): sym for sym in AI_PAIRS_11}
+            for fut in as_completed(futures):
+                sym = futures[fut]
+                try:
+                    item = fut.result()
+                except Exception as exc:
+                    item = {"symbol": sym, "ok": False, "error": f"{type(exc).__name__}"}
+                if item.get("ok"):
+                    results.append(item)
+                else:
+                    errors[sym] = item.get("error") or "failed"
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": f"scan failed: {type(exc).__name__}", "signals": []})
+
+    tradeable = [r for r in results if r.get("tradeable")]
+    tradeable.sort(key=lambda r: (-(r.get("score") or 0), r.get("symbol")))
+    rejected = [r for r in results if not r.get("tradeable")]
+    rejected.sort(key=lambda r: r.get("symbol"))
+
+    payload = {
+        "ok": True,
+        "generated_at": datetime.datetime.now(DISPLAY_TZ).isoformat(timespec="seconds"),
+        "generated_ts": int(now),
+        "scanned": len(results),
+        "total": len(AI_PAIRS_11),
+        "signals": tradeable,
+        "rejected": rejected,
+        "errors": errors,
+        "cached": False,
+    }
+    with AI_SCAN_LOCK:
+        AI_SCAN_CACHE["at"] = now
+        AI_SCAN_CACHE["payload"] = payload
+    return JSONResponse(payload)
+
+
+AI_NEWS_KEYWORDS = [
+    "dollar", "euro", "yen", "pound", "sterling", "franc", "currency", "forex", "fx ",
+    "fed", "federal reserve", "ecb", "boj", "bank of japan", "rate cut", "rate hike",
+    "inflation", "cpi", "tariff", "oil", "gold", "yields", "treasury", "jobs", "payroll",
+    "gdp", "recession", "sanctions", "war", "strike", "opec", "bitcoin", "crypto", "stocks",
+]
+
+
+def _ai_news_score(item):
+    hay = (item.get("headline", "") + " " + item.get("summary", "")).lower()
+    score = 0
+    for kw in AI_NEWS_KEYWORDS:
+        if kw in hay:
+            score += 1
+    return score
+
+
+def _ai_news_raw(limit=20):
+    rows = []
+    for category in ("general", "forex"):
+        try:
+            resp = get_http_session().get(
+                "https://finnhub.io/api/v1/news",
+                params={"category": category, "token": FINNHUB_API_KEY},
+                timeout=12,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                if isinstance(data, list):
+                    rows.extend(data)
+        except Exception:
+            continue
+    seen = set()
+    out = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        headline = str(row.get("headline") or "").strip()
+        if not headline:
+            continue
+        key = headline.lower()[:80]
+        if key in seen:
+            continue
+        seen.add(key)
+        ts = int(row.get("datetime") or 0)
+        out.append({
+            "headline": headline[:240],
+            "source": str(row.get("source") or "").strip()[:60],
+            "ts": ts,
+            "time_local": ai_local_label(ts) if ts else None,
+            "url": str(row.get("url") or "").strip(),
+            "summary": str(row.get("summary") or "").strip()[:400],
+            "relevance": _ai_news_score({"headline": headline, "summary": str(row.get("summary") or "")}),
+        })
+    out.sort(key=lambda i: (-i["relevance"], -i["ts"]))
+    return out[:limit]
+
+
+def _ai_news_brief(items):
+    """سطر عربي مختصر لأهم العناوين. اختياري: يعمل فقط إذا توفر نموذج."""
+    if not items:
+        return None
+    headlines = [i["headline"] for i in items[:8]]
+    system = "أنت محرر أخبار أسواق مالية. تكتب بالعربية بإيجاز شديد ودون مبالغة."
+    user = (
+        "هذه عناوين أخبار فوركس حديثة:\n- " + "\n- ".join(headlines)
+        + "\n\nاكتب ملخصاً عربياً من سطرين كحد أقصى يشرح ما يهم متداول الفوركس الآن. "
+          "لا تذكر أرقاماً غير موجودة. أعد JSON فقط: {\"brief\": \"...\"}"
+    )
+    parsed, _ = _ai_call_groq(system, user)
+    if parsed and parsed.get("brief"):
+        return parsed["brief"]
+    parsed, _ = _ai_call_gemini(system, user)
+    if parsed and parsed.get("brief"):
+        return parsed["brief"]
+    return None
+
+
+@app.get("/api/ai/news")
+def api_ai_news(force: int = Query(default=0)):
+    now = time.time()
+    if not force:
+        with AI_NEWS_LOCK:
+            cached = AI_NEWS_CACHE.get("payload")
+            cached_at = AI_NEWS_CACHE.get("at", 0.0)
+        if cached and (now - cached_at) < AI_NEWS_TTL:
+            payload = dict(cached)
+            payload["cached"] = True
+            return JSONResponse(payload)
+
+    items = _ai_news_raw()
+    brief = _ai_news_brief(items) if items else None
+    payload = {
+        "ok": True,
+        "generated_at": datetime.datetime.now(DISPLAY_TZ).isoformat(timespec="seconds"),
+        "count": len(items),
+        "brief": brief,
+        "items": items,
+        "source": "Finnhub · forex",
+        "cached": False,
+    }
+    with AI_NEWS_LOCK:
+        AI_NEWS_CACHE["at"] = now
+        AI_NEWS_CACHE["payload"] = payload
+    return JSONResponse(payload)
 
 
 if __name__ == "__main__":
