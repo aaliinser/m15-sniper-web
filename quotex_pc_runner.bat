@@ -1,7 +1,7 @@
 @echo off
 title Quotex signals
 cd /d "%~dp0"
-set PIP_OPTS=--disable-pip-version-check --timeout 120 --retries 15
+set PIP_OPTS=--disable-pip-version-check --timeout 180 --retries 30
 set LOCALZIP=
 
 echo ============================================================
@@ -15,15 +15,24 @@ if errorlevel 1 goto NOPYTHON
 python -c "import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)" >nul 2>&1
 if errorlevel 1 goto OLDPYTHON
 
-rem --- look for a pyquotex zip sitting in this folder ---
 for %%f in (pyquotex*.zip master.zip) do if exist "%%f" if not defined LOCALZIP set LOCALZIP=%%f
 
-echo [1/4] Installing the small helper packages ...
-python -m pip install requests curl_cffi beautifulsoup4 fake-useragent certifi %PIP_OPTS%
+echo [1/4] Installing the helper packages ...
+if exist "pc_wheels\*.whl" goto QXOFFLINE
+echo       no local wheels found, using the internet ...
+python -m pip install --only-binary=:all: requests curl_cffi beautifulsoup4 fake-useragent certifi %PIP_OPTS%
+if errorlevel 1 goto DEPSFAIL
+goto QXDEPSOK
+
+:QXOFFLINE
+echo       installing from the pc_wheels folder (no internet needed) ...
+python -m pip install --no-index --find-links=pc_wheels requests curl_cffi beautifulsoup4 fake-useragent certifi %PIP_OPTS%
 if errorlevel 1 goto DEPSFAIL
 
+:QXDEPSOK
 echo [2/4] Putting the Quotex library in place ...
 if exist "pyquotex\__init__.py" goto QXREADY
+if exist "pc_lib\pyquotex\__init__.py" goto QXCOPYLOCAL
 if not defined LOCALZIP goto QXNET
 
 echo       unpacking %LOCALZIP% ...
@@ -34,8 +43,14 @@ for /d %%d in (pyquotex-*) do if exist "%%d\pyquotex\__init__.py" if not exist "
 if not exist "pyquotex\__init__.py" goto QXFAIL
 goto QXREADY
 
+:QXCOPYLOCAL
+echo       copying the bundled library next to the runner ...
+xcopy /E /I /Y "pc_lib\pyquotex" "pyquotex" >nul
+if not exist "pyquotex\__init__.py" goto QXFAIL
+goto QXREADY
+
 :QXNET
-echo       no zip in this folder, downloading the library ...
+echo       no library in this folder, downloading it ...
 python -m pip install hatchling trove-classifiers %PIP_OPTS%
 python -m pip install --no-build-isolation "https://github.com/cleitonleonel/pyquotex/archive/refs/heads/master.zip" %PIP_OPTS%
 if errorlevel 1 goto QXFAIL
@@ -74,10 +89,13 @@ exit /b 1
 
 :DEPSFAIL
 echo.
-echo Could not install the helper packages (requests, curl_cffi, beautifulsoup4,
-echo fake-useragent, certifi). The connection to pypi.org is slow.
-echo Run this bat again in a minute. If it keeps failing, run this line yourself:
-echo    python -m pip install requests curl_cffi beautifulsoup4 fake-useragent certifi %PIP_OPTS%
+echo Could not install the helper packages.
+echo.
+echo If this is a laptop on a weak connection, copy the whole folder again
+echo (the pc_wheels folder must sit next to this file) and run it again.
+echo.
+echo Or run this line yourself in this folder:
+echo    python -m pip install --no-index --find-links=pc_wheels requests curl_cffi beautifulsoup4 fake-useragent certifi
 echo.
 pause >nul
 exit /b 1
@@ -86,11 +104,9 @@ exit /b 1
 echo.
 echo Could not set up the Quotex library.
 echo.
-echo Do this, it always works:
-echo   1. Download in your browser:
-echo      https://github.com/cleitonleonel/pyquotex/archive/refs/heads/master.zip
-echo   2. Put the file in THIS folder (do not unzip it)
-echo   3. Double-click this bat again
+echo The folder "pc_lib" must sit next to this file. If it is missing,
+echo download the project zip again and unpack it fresh:
+echo    https://github.com/aaliinser/m15-sniper-web/archive/refs/heads/main.zip
 echo.
 pause >nul
 exit /b 1
