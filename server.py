@@ -1361,6 +1361,48 @@ def build_ai_facts(sym, light=False):
             "c": _ai_round(row.get("close"), decimals),
         })
 
+    # --- مطابقة منطق بوت علي (bot.py) حرفياً على فريم 5 دقائق ---
+    c5 = [float(x) for x in closes5.tolist()]
+    bot_dir = None
+    bot_score = 0.0
+    if len(c5) >= 25:
+        sf = sum(c5[-5:]) / 5
+        ss = sum(c5[-20:]) / 20
+        pf = sum(c5[-6:-1]) / 5
+        ps = sum(c5[-21:-1]) / 20
+        last5_row = closed5.iloc[-1]
+        prev5_row = closed5.iloc[-2]
+        l5c = safe_float(last5_row.get("close"), 0.0)
+        l5o = safe_float(last5_row.get("open"), 0.0)
+        l5h = safe_float(last5_row.get("high"), 0.0)
+        l5l = safe_float(last5_row.get("low"), 0.0)
+        p5h = safe_float(prev5_row.get("high"), 0.0)
+        p5l = safe_float(prev5_row.get("low"), 0.0)
+        rng5 = max(l5h - l5l, 1e-9)
+        mom5 = abs(l5c - l5o) / rng5
+        bonus5 = min(30.0, mom5 * 35.0)
+        if pf <= ps and sf > ss and l5c > p5h:
+            bot_dir = "CALL"
+        elif pf >= ps and sf < ss and l5c < p5l:
+            bot_dir = "PUT"
+        if bot_dir:
+            bot_score = 65.0 + bonus5
+
+    bot = {
+        "direction": bot_dir,
+        "score": _ai_round(bot_score, 1),
+        "min_score": 65.0,
+        "sma5": _ai_round(sf if len(c5) >= 25 else None, decimals),
+        "sma20": _ai_round(ss if len(c5) >= 25 else None, decimals),
+        "prev_high": _ai_round(p5h if len(c5) >= 25 else None, decimals),
+        "prev_low": _ai_round(p5l if len(c5) >= 25 else None, decimals),
+        "last_close": _ai_round(l5c if len(c5) >= 25 else None, decimals),
+        "momentum": _ai_round(mom5 if len(c5) >= 25 else None, 3),
+        "candle_age_5m": int(max(0.0, time.time() - (safe_float(closed5.iloc[-1].get("open_ts"), 0.0) + 300.0))),
+        "expiry_seconds": 300,
+        "interval_seconds": 300,
+    }
+
     hours_ok, gaza_time_str, hours_reason = check_trading_hours()
 
     chart = []
@@ -1428,165 +1470,79 @@ def build_ai_facts(sym, light=False):
         "gaza_time": gaza_time_str,
         "hours_reason": hours_reason,
         "chart": chart,
+        "bot": bot,
     }
     return facts, None
 
 
 def ai_decide(facts):
-    """محرك القرار الحتمي: يحدد الاتجاه ثم وقت الدخول والمدة، أو يرفض مع سبب محدد."""
+    """محرك القرار = منطق bot.py حرفياً على فريم 5 دقائق:
+    تقاطع SMA5/SMA20 + كسر أعلى/أدنى الشمعة السابقة، ودرجة = 65 + مكافأة الزخم، والحد الأدنى 65.
+    وقت الدخول = بداية شمعة الخمس دقائق القادمة، والمدة = 5 دقائق (EXPIRY_SECONDS في البوت)."""
     checks = []
 
-    def add(name, ok, value, fail_note=""):
-        checks.append({"name": name, "ok": bool(ok), "value": value, "note": fail_note})
+    def add(name, ok, value, note="", blocking=True):
+        checks.append({"name": name, "ok": bool(ok), "value": value, "note": note, "blocking": bool(blocking)})
         return bool(ok)
 
-    atr_p = safe_float(facts.get("atr_pips"), 0.0)
+    bot = facts.get("bot") or {}
+    bot_dir = bot.get("direction")
+    bot_score = safe_float(bot.get("score"), 0.0)
+    age5 = int(bot.get("candle_age_5m") or 0)
+    min_score = safe_float(bot.get("min_score"), 65.0)
+
+    fresh = add("البيانات حديثة (أقل من 11 دقيقة)", age5 <= 660, f"عمر آخر شمعة 5 دقائق {age5} ثانية",
+                "بيانات الشموع متأخرة — البوت نفسه يرفض الإشارة على شمعة قديمة.")
+    trigger = add("تقاطع المتوسطين + كسر الشمعة السابقة",
+                  bot_dir in ("CALL", "PUT"),
+                  (f"SMA5 {bot.get('sma5')} / SMA20 {bot.get('sma20')} · كسر "
+                   + ("أعلى " if bot_dir == "CALL" else "أسفل ") + str(bot.get("prev_high") if bot_dir == "CALL" else bot.get("prev_low")))
+                  if bot_dir else f"SMA5 {bot.get('sma5')} / SMA20 {bot.get('sma20')} · لا كسر",
+                  "شرط البوت لم يتحقق: لازم تقاطع المتوسطين مع إغلاق الشمعة فوق/تحت الشمعة السابقة.")
+    score_ok = add("درجة الإشارة ≥ 65", bot_score >= min_score, f"الدرجة {bot_score:.0f}",
+                   "الدرجة أقل من حد البوت (65) — إشارة ضعيفة لا تُتداول.")
+
+    # فلاتر إضافية للعرض فقط — لا تمنع الدخول، لأن البوت لا يستخدمها
     efficiency = safe_float(facts.get("efficiency"), 0.0)
     adx5 = safe_float(facts.get("adx_5m"), 0.0)
     buyers = safe_float(facts.get("buyers_pct"), 50.0)
     rsi1 = safe_float(facts.get("rsi_1m"), 50.0)
-    age = int(facts.get("candle_age_sec") or 0)
-    trend1 = facts.get("trend_1m")
-    trend5 = facts.get("trend_5m")
     room_up = facts.get("room_up_pips")
     room_dn = facts.get("room_dn_pips")
+    add("معلومة: تماسك الحركة", (efficiency >= 0.28) or (adx5 >= 20.0),
+        f"كفاءة {efficiency * 100:.0f}% · ADX {adx5:.0f}", "", blocking=False)
+    add("معلومة: قوة الشموع (30 دقيقة)", True, f"مشترون {buyers:.0f}% · بائعون {100 - buyers:.0f}%", "", blocking=False)
+    add("معلومة: RSI الدقيقة", True, f"RSI {rsi1:.0f}", "", blocking=False)
+    add("معلومة: المسافة للدعم/المقاومة", True,
+        f"أعلى {safe_float(room_up, 0):.1f} · أسفل {safe_float(room_dn, 0):.1f} نقطة", "", blocking=False)
 
-    fresh = add("البيانات حديثة", age <= 150, f"عمر آخر شمعة {age} ثانية",
-                "بيانات الشموع متأخرة — لا نعطي قراراً على سعر قديم.")
-    alive = add("التقلب كافٍ للحركة", atr_p >= 0.55, f"ATR الدقيقة {atr_p:.1f} نقطة",
-                "السوق شبه ميت — الحركة أقل من الحد الأدنى للدخول.")
-    trendish = add("السوق ليس عرضياً", (efficiency >= 0.28) or (adx5 >= 20.0),
-                   f"كفاءة الحركة {efficiency * 100:.0f}% · ADX {adx5:.0f}",
-                   "الزوج متذبذب بلا اتجاه واضح — هذا النوع من السوق يأكل الصفقات.")
-
-    if trend1 == "up" and trend5 != "down":
-        cand = "CALL"
-    elif trend1 == "down" and trend5 != "up":
-        cand = "PUT"
-    else:
-        cand = None
-
-    dir_ok = add("اتجاه متوافق بين الفريمين", cand is not None,
-                 f"دقيقة: {facts.get('trend_1m_label')} · 5 دقائق: {facts.get('trend_5m_label')}",
-                 "لا يوجد اتجاه واضح متوافق بين فريم الدقيقة وفريم الخمس دقائق.")
-
-    if cand == "CALL":
-        trigger = (bool(facts.get("breakout_up")) or bool(facts.get("cross_up"))
-                   or bool(facts.get("strong_candle_up")) or bool(facts.get("live_breakout_up")))
-        trigger_txt = ("كسر مباشر لأعلى" if facts.get("live_breakout_up") else
-                       ("كسر لأعلى" if facts.get("breakout_up") else
-                        ("تقاطع صاعد" if facts.get("cross_up") else
-                         ("شمعة دفع صاعدة" if facts.get("strong_candle_up") else "لا شيء"))))
-    elif cand == "PUT":
-        trigger = (bool(facts.get("breakout_dn")) or bool(facts.get("cross_dn"))
-                   or bool(facts.get("strong_candle_dn")) or bool(facts.get("live_breakout_dn")))
-        trigger_txt = ("كسر مباشر لأسفل" if facts.get("live_breakout_dn") else
-                       ("كسر لأسفل" if facts.get("breakout_dn") else
-                        ("تقاطع هابط" if facts.get("cross_dn") else
-                         ("شمعة دفع هابطة" if facts.get("strong_candle_dn") else "لا شيء"))))
-    else:
-        trigger = False
-        trigger_txt = "لا اتجاه"
-
-    trig_ok = add("شرط الدخول محقق (كسر أو تقاطع)", trigger, trigger_txt,
-                  "لم يتحقق شرط الكسر أو التقاطع بعد — الدخول الآن بلا سبب فني.")
-
-    if cand == "CALL":
-        rsi_ok = add("RSI ليس في منطقة انعكاس", 40.0 <= rsi1 <= 78.0, f"RSI {rsi1:.0f}",
-                     "RSI في منطقة تشبع شرائي — احتمال انعكاس هابط ضد الصفقة.")
-        str_ok = add("قوة المشترين مع الاتجاه", buyers >= 52.0,
-                     f"مشترون {buyers:.0f}% · بائعون {100 - buyers:.0f}%",
-                     "قوة الشموع ضد الاتجاه — البائعون ما زالوا مسيطرين.")
-        min_room = max(0.6 * atr_p, 0.8)
-        room_ok = add("مساحة كافية قبل المقاومة",
-                      (room_up is None) or (safe_float(room_up, 0.0) >= min_room),
-                      f"المقاومة على {safe_float(room_up, 0):.1f} نقطة",
-                      "المقاومة قريبة جداً — لا مساحة للحركة خلال مدة الصفقة.")
-    elif cand == "PUT":
-        rsi_ok = add("RSI ليس في منطقة انعكاس", 22.0 <= rsi1 <= 60.0, f"RSI {rsi1:.0f}",
-                     "RSI في منطقة تشبع بيعي — احتمال انعكاس صاعد ضد الصفقة.")
-        str_ok = add("قوة البائعين مع الاتجاه", buyers <= 48.0,
-                     f"بائعون {100 - buyers:.0f}% · مشترون {buyers:.0f}%",
-                     "قوة الشموع ضد الاتجاه — المشترون ما زالوا مسيطرين.")
-        min_room = max(0.6 * atr_p, 0.8)
-        room_ok = add("مساحة كافية قبل الدعم",
-                      (room_dn is None) or (safe_float(room_dn, 0.0) >= min_room),
-                      f"الدعم على {safe_float(room_dn, 0):.1f} نقطة",
-                      "الدعم قريب جداً — لا مساحة للحركة خلال مدة الصفقة.")
-    else:
-        rsi_ok = add("RSI ليس في منطقة انعكاس", False, f"RSI {rsi1:.0f}", "لا اتجاه لتقييم RSI مقابله.")
-        str_ok = add("قوة المشترين/البائعين مع الاتجاه", False,
-                     f"مشترون {buyers:.0f}% · بائعون {100 - buyers:.0f}%", "لا اتجاه لتقييم القوة مقابله.")
-        room_ok = add("مساحة كافية قبل الدعم/المقاومة", False,
-                      f"أعلى {safe_float(room_up, 0):.1f} · أسفل {safe_float(room_dn, 0):.1f} نقطة",
-                      "لا اتجاه لتقييم المساحة.")
-
-    tradeable = fresh and alive and trendish and dir_ok and trig_ok and rsi_ok and str_ok and room_ok
-
-    score = 62.0
-    score += min(10.0, safe_float(facts.get("momentum"), 0.0) * 14.0)
-    if trend1 == trend5:
-        score += 8.0
-    if facts.get("breakout_up") or facts.get("breakout_dn"):
-        score += 6.0
-    if facts.get("strong_candle_up") or facts.get("strong_candle_dn"):
-        score += 3.0
-    if efficiency > 0.45:
-        score += 5.0
-    score += min(6.0, atr_p)
-    if cand == "CALL" and rsi1 > 60:
-        score -= 3.0
-    if cand == "PUT" and rsi1 < 40:
-        score -= 3.0
-    score = max(40.0, min(95.0, score))
-
+    tradeable = fresh and trigger and score_ok
     if not tradeable:
-        failed = [c for c in checks if not c["ok"]]
-        reason = failed[0]["note"] if failed else "الشروط الفنية للدخول غير مكتملة."
+        failed = [c for c in checks if c["blocking"] and not c["ok"]]
+        reason = failed[0]["note"] if failed else "شروط البوت غير مكتملة."
         return {
-            "action": "NONE",
-            "tradeable": False,
-            "score": _ai_int(score, 0),
-            "strength": "—",
-            "refusal": reason,
-            "failed_checks": [c["name"] for c in failed],
-            "entry_ts": None,
-            "duration_minutes": None,
-            "expires_ts": None,
-            "checks": checks,
+            "action": "NONE", "tradeable": False, "score": _ai_int(bot_score, 0), "strength": "—",
+            "refusal": reason, "failed_checks": [c["name"] for c in failed],
+            "entry_ts": None, "duration_minutes": None, "expires_ts": None, "checks": checks,
         }
 
     now = time.time()
-    entry_ts = (int(now) // 60 + 1) * 60
+    entry_ts = (int(now) // 300 + 1) * 300
     if entry_ts - now < AI_ENTRY_LEAD_SECONDS:
-        entry_ts += 60
+        entry_ts += 300
+    duration = 5  # نفس EXPIRY_SECONDS في البوت
 
-    if score >= 80 and atr_p >= 1.0:
-        duration = 3
-    elif score >= 70:
-        duration = 2
-    else:
-        duration = 1
-
-    if score >= 85:
+    if bot_score >= 85:
         strength = "قوية جداً"
-    elif score >= 76:
+    elif bot_score >= 76:
         strength = "قوية"
-    elif score >= 68:
-        strength = "متوسطة"
     else:
-        strength = "ضعيفة"
+        strength = "متوسطة"
 
     return {
-        "action": cand,
-        "tradeable": True,
-        "score": _ai_int(score, 0),
-        "strength": strength,
-        "refusal": None,
-        "failed_checks": [],
-        "entry_ts": int(entry_ts),
-        "duration_minutes": int(duration),
-        "expires_ts": int(entry_ts + duration * 60),
+        "action": bot_dir, "tradeable": True, "score": _ai_int(bot_score, 0), "strength": strength,
+        "refusal": None, "failed_checks": [],
+        "entry_ts": int(entry_ts), "duration_minutes": int(duration), "expires_ts": int(entry_ts + duration * 60),
         "checks": checks,
     }
 
