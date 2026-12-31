@@ -808,6 +808,23 @@ class QuotexSignalBot:
             return await value
         return value
 
+    async def force_reconnect(self, reason: str = "") -> bool:
+        """Drops the current session and connects again.
+
+        A websocket can stay up while its candle channel silently stops
+        delivering, which looks exactly like every pair timing out.
+        """
+        LOG.warning("reconnecting%s", (": " + reason) if reason else "")
+        old = self.client
+        self.client = None
+        self.status["connected"] = False
+        if old is not None:
+            try:
+                await asyncio.wait_for(self._maybe_await(old.close()), timeout=10)
+            except Exception:
+                pass
+        return await self.ensure_connected()
+
     async def ensure_connected(self) -> bool:
         if self.client is not None:
             try:
@@ -1012,6 +1029,8 @@ class QuotexSignalBot:
         near: List[Tuple[str, float, str]] = []
         failed: List[str] = []
         done = 0
+        consecutive_fail = 0
+        reconnects = 0
         for asset in ordered:
             if time.time() > deadline:
                 LOG.info("cycle budget reached after %s pairs", done)
@@ -1029,8 +1048,14 @@ class QuotexSignalBot:
                 continue
             if result is None:
                 failed.append(asset)
+                consecutive_fail += 1
+                if done == 0 and consecutive_fail >= 6 and reconnects < 1:
+                    reconnects += 1
+                    if await self.force_reconnect("%s pairs with no candles" % consecutive_fail):
+                        consecutive_fail = 0
                 continue
             done += 1
+            consecutive_fail = 0
             if result.get("below"):
                 near.append((asset, result["score"], result["direction"]))
                 continue
