@@ -1719,6 +1719,25 @@
         } catch (_) {}
       }
 
+      // ===== live price ticker: keeps السعر المباشر moving between analyses =====
+      let pricePollTimer = null;
+      function startPricePoll() {
+        if (pricePollTimer) return;
+        pricePollTimer = setInterval(async () => {
+          if (document.hidden) return;
+          const sym = currentSymbol;
+          try {
+            const resp = await fetch(`/api/price?symbol=${encodeURIComponent(sym)}`, { cache: "no-store" });
+            const data = await resp.json();
+            if (!data || !data.ok || sym !== currentSymbol) return;
+            const price = Number(data.price);
+            const el = document.getElementById("livePriceVal");
+            if (!el || !Number.isFinite(price) || price <= 0) return;
+            el.textContent = price.toFixed(sym.includes("JPY") ? 3 : 5);
+          } catch (_) {}
+        }, 6000);
+      }
+
       function unlockAudioContext() {
         try {
           const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -2411,6 +2430,7 @@
 
       syncChartTogglesToStrategy(currentStrategy, currentTimeframe);
       analyzeCurrentPair();
+      startPricePoll();
     })();
   </script>
   <!-- ===== Quotex signals panel (added) ===== -->

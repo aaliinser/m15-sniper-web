@@ -926,6 +926,43 @@ def api_autopilot_status():
 def index():
     return FileResponse(os.path.join(BASE_DIR, "index.html"))
 
+@app.get("/api/price")
+def api_price(symbol: str = Query(default="EUR/USD")):
+    """Lightweight last-price endpoint (1 data credit) used by the page ticker."""
+    sym = normalize_symbol(symbol)
+    session = get_http_session()
+    last_err = "\u062a\u0639\u0630\u0631 \u062c\u0644\u0628 \u0627\u0644\u0633\u0639\u0631."
+    for _ in range(len(TWELVE_DATA_KEYS)):
+        idx = get_available_key_index(time.time())
+        if idx is None:
+            break
+        api_key = TWELVE_DATA_KEYS[idx]
+        url = f"https://api.twelvedata.com/price?symbol={sym}&apikey={api_key}"
+        try:
+            resp = session.get(url, timeout=8)
+            if resp.status_code == 429:
+                mark_key_cooldown(idx, 55.0)
+                continue
+            data = resp.json()
+            if isinstance(data, dict) and data.get("status") == "error":
+                msg = str(data.get("message", ""))
+                if data.get("code") == 429 or "credits" in msg.lower():
+                    mark_key_cooldown(idx, 55.0)
+                    continue
+                last_err = msg or last_err
+                continue
+            price = safe_float(data.get("price") if isinstance(data, dict) else None, 0.0)
+            if price > 0:
+                return JSONResponse({
+                    "ok": True,
+                    "symbol": sym,
+                    "price": safe_round(price, get_price_decimals(sym)),
+                    "ts": int(time.time()),
+                })
+        except Exception:
+            continue
+    return JSONResponse({"ok": False, "symbol": sym, "error": last_err})
+
 @app.get("/api/analyze")
 @app.get("/analyze")
 def api_analyze(
