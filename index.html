@@ -786,6 +786,7 @@
           <select id="strategySelect">
             <option value="0" selected>0. الفحص الشامل لكل الاستراتيجيات (تلقائي)</option>
             <option value="1">1. v1 A+ الأساسية (BB 15,2.0 + EMA 200)</option>
+            <option value="7">7. بولنجر ترند 2.5σ (5M ← انتهاء 5د | BB 20,2.5 + EMA200)</option>
             <option value="2">2. V1_Original (15M ← انتهاء 30د | بدون JPY)</option>
             <option value="3">3. S3_Calm_Plus_Day (15M ← انتهاء 30د | بدون JPY)</option>
             <option value="4">4. F4_Z2.0_R14_32 (5M ← انتهاء 5د)</option>
@@ -1422,6 +1423,9 @@
         if (sid === "5") {
           return ["Stochastic@tv-basicstudies", "MAExp@tv-basicstudies"];
         }
+        if (sid === "7") {
+          return ["BB@tv-basicstudies", "MAExp@tv-basicstudies"];
+        }
         return ["BB@tv-basicstudies", "MAExp@tv-basicstudies"];
       }
 
@@ -1519,7 +1523,7 @@
 
       strategySelect.addEventListener("change", (e) => {
         currentStrategy = e.target.value;
-        if (currentStrategy === "4" && currentTimeframe !== "5M") {
+        if ((currentStrategy === "4" || currentStrategy === "7") && currentTimeframe !== "5M") {
           setTimeframeUI("5M");
         } else if (currentStrategy === "5" && currentTimeframe !== "1H") {
           setTimeframeUI("1H");
@@ -2671,4 +2675,3 @@
   </script>
 </body>
 </html>
-
