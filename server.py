@@ -142,6 +142,12 @@ STRATEGY_META = {
         "timeframe": "15M",
         "expiry": "15د",
         "indicators_desc": "BB(15, 2.3) + EMA(200) + تجميد حماية | 10:00 ص – 10:00 م"
+    },
+    "7": {
+        "name": "7. بولنجر ترند 2.5σ (5M ← انتهاء 5د | BB 20,2.5 + EMA200)",
+        "timeframe": "5M",
+        "expiry": "5د",
+        "indicators_desc": "BB(20, 2.5) + EMA(200) | ارتداد مع اتجاه الترند | 10:00 ص – 10:00 م"
     }
 }
 
@@ -151,6 +157,8 @@ def get_expiry_label(strategy_id, timeframe):
         return "30د" if tf == "15M" else ("10د" if tf == "5M" else "60د")
     if strategy_id == "5":
         return "60د"
+    if strategy_id == "7":
+        return "5د"
     if tf == "1M":
         return "1د"
     if tf == "5M":
@@ -201,6 +209,9 @@ def normalize_strategy(raw_strat):
     s = str(raw_strat or "0").strip().lower()
     if s in ("0", "all", "auto") or "0." in s:
         return "0"
+    # 7 قبل البقية: اسم الاستراتيجية يحتوي "2.5σ" و"20,2.5" وكان بينطابق غلط مع فحص "2."
+    if s in ("7", "bb_trend", "bb25", "bb25_trend", "bollinger_trend", "m5_bb_trend") or s.startswith("7.") or "بولنجر ترند" in s:
+        return "7"
     if s in ("1", "sniper", "a+", "v1_aplus", "default") or "1." in s:
         return "1"
     if s in ("2", "v1_original", "v1_orig") or "2." in s:
@@ -369,7 +380,7 @@ def calculate_indicators(closed_df):
     df = closed_df.copy()
     indicator_cols = [
         "bb_mid", "bb_upper", "bb_lower", "bb_upper_23", "bb_lower_23",
-        "bb20_mid", "bb20_upper", "bb20_lower", "zscore20",
+        "bb20_mid", "bb20_upper", "bb20_lower", "bb25_upper", "bb25_lower", "zscore20",
         "ema200", "rsi", "rsi7", "atr", "adx", "stoch_k", "stoch_d"
     ]
     if len(df) == 0:
@@ -394,6 +405,9 @@ def calculate_indicators(closed_df):
     df["bb20_mid"] = sma20
     df["bb20_upper"] = sma20 + (2.0 * std20)
     df["bb20_lower"] = sma20 - (2.0 * std20)
+    # الاستراتيجية 7: بولنجر 20 بمعامل 2.5 — نفس std20 (نفس انحراف العينة المستخدم بـ BB(20,2.0))
+    df["bb25_upper"] = sma20 + (2.5 * std20)
+    df["bb25_lower"] = sma20 - (2.5 * std20)
     df["zscore20"] = (close - sma20) / std20.replace(0.0, np.nan)
 
     df["ema200"] = close.ewm(span=200, min_periods=200, adjust=False).mean()
@@ -565,6 +579,7 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
         "4": ["zscore20", "rsi", "adx"],
         "5": ["ema200", "stoch_k", "stoch_d"],
         "6": ["bb_upper_23", "bb_lower_23", "ema200"],
+        "7": ["bb25_upper", "bb25_lower", "ema200"],
     }
     req_cols = required_map.get(strategy_id, ["bb_upper", "bb_lower", "ema200"])
 
@@ -581,6 +596,8 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
     bb20_l = safe_float(c["bb20_lower"], bb15_l)
     bb23_u = safe_float(c["bb_upper_23"], bb15_u)
     bb23_l = safe_float(c["bb_lower_23"], bb15_l)
+    bb25_u = safe_float(c["bb25_upper"], bb20_u) if "bb25_upper" in c else bb20_u
+    bb25_l = safe_float(c["bb25_lower"], bb20_l) if "bb25_lower" in c else bb20_l
     ema200 = safe_float(c["ema200"], close_p)
     r14 = safe_float(c["rsi"], 50.0)
     r7 = safe_float(c["rsi7"], 50.0)
@@ -682,6 +699,16 @@ def evaluate_single_strategy(closed_df, symbol, strategy_id, timeframe, now_dt=N
             return "PUT", f"[6. v5.3 الدفاعية | انتهاء {exp_lbl}] اختراق علوي BB(15,2.3) بـ {pips_out:.1f} نقطة تحت EMA200", 63
         return "WAIT", "[6. v5.3 الدفاعية] بانتظار اختراق BB(15,2.3) بمسافة >= 1.0 نقطة مع EMA200", 0
 
+    # 7. بولنجر ترند 2.5σ (5M | BB 20,2.5 + EMA 200) — القاعدة المتحققة: ارتداد مع اتجاه الترند
+    if strategy_id == "7":
+        if close_p < bb25_l and close_p > ema200:
+            conf = _calc_dynamic_confidence(60, r14, adx, z20, is_call=True)
+            return "CALL", f"[7. بولنجر ترند 2.5σ | انتهاء {exp_lbl}] إغلاق تحت BB(20,2.5) وفوق EMA200", conf
+        if close_p > bb25_u and close_p < ema200:
+            conf = _calc_dynamic_confidence(60, r14, adx, z20, is_call=False)
+            return "PUT", f"[7. بولنجر ترند 2.5σ | انتهاء {exp_lbl}] إغلاق فوق BB(20,2.5) وتحت EMA200", conf
+        return "WAIT", f"[7. بولنجر ترند 2.5σ | انتهاء {exp_lbl}] بانتظار إغلاق خارج BB(20,2.5) مع اتجاه EMA200", 0
+
     return "WAIT", "استراتيجية غير معروفة.", 0
 
 def get_bb_columns_for_strategy(strategy_id):
@@ -689,6 +716,8 @@ def get_bb_columns_for_strategy(strategy_id):
         return "bb20_upper", "bb20_lower"
     if strategy_id == "6":
         return "bb_upper_23", "bb_lower_23"
+    if strategy_id == "7":
+        return "bb25_upper", "bb25_lower"
     return "bb_upper", "bb_lower"
 
 def build_strategy_indicators_snapshot(c, strategy_id, timeframe, decimals):
@@ -748,6 +777,12 @@ def build_strategy_indicators_snapshot(c, strategy_id, timeframe, decimals):
             {"label": "BB Lower (15, 2.3)", "value": fmt("bb_lower_23")},
             {"label": "EMA 200", "value": fmt("ema200")},
             {"label": "ATR (14)", "value": fmt("atr", min(decimals + 1, 6))},
+        ]
+    elif sid == "7":
+        items = [
+            {"label": "BB Upper (20, 2.5)", "value": fmt("bb25_upper")},
+            {"label": "BB Lower (20, 2.5)", "value": fmt("bb25_lower")},
+            {"label": "EMA 200", "value": fmt("ema200")},
         ]
 
     return {
@@ -2280,4 +2315,3 @@ if __name__ == "__main__":
     import uvicorn
     port = int(os.environ.get("PORT", 10000))
     uvicorn.run(app, host="0.0.0.0", port=port)
-
